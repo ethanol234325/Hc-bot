@@ -26,8 +26,8 @@ class Net(weights: InputStream) {
     }
 
     private val layers = listOf(
-        Conv(12, 3, 3, 2, 1, 1), Conv(20, 12, 3, 1, 1, 1), Conv(32, 20, 3, 2, 1, 1),
-        Conv(32, 32, 3, 1, 1, 1), Conv(32, 32, 3, 1, 2, 2), Conv(6, 32, 1, 1, 0, 1),
+        Conv(8, 3, 3, 2, 1, 1), Conv(16, 8, 3, 1, 1, 1), Conv(24, 16, 3, 2, 1, 1),
+        Conv(24, 24, 3, 1, 1, 1), Conv(24, 24, 3, 1, 2, 2), Conv(6, 24, 1, 1, 0, 1),
     )
     private val pool = Executors.newFixedThreadPool(max(1, min(4, Runtime.getRuntime().availableProcessors())))
     private val threads = max(1, min(4, Runtime.getRuntime().availableProcessors()))
@@ -61,15 +61,20 @@ class Net(weights: InputStream) {
                             val wv = l.w[((o * l.ic + c) * l.k + ky) * l.k + kx]
                             if (wv == 0f) continue
                             val dy = ky * l.dil - l.pad; val dx = kx * l.dil - l.pad
+                            val st = l.stride
+                            // valid output columns: 0 <= xx*st + dx < w
+                            val xa = if (dx >= 0) 0 else (-dx + st - 1) / st
+                            val xb = min(ow, (w - 1 - dx) / st + 1)
+                            if (xa >= xb) continue
                             for (yy in 0 until oh) {
-                                val iy = yy * l.stride + dy
+                                val iy = yy * st + dy
                                 if (iy < 0 || iy >= h) continue
-                                val row = xin + iy * w
                                 val orow = base + yy * ow
-                                var ix = dx
-                                for (xx in 0 until ow) {
-                                    if (ix in 0 until w) out[orow + xx] += wv * x[row + ix]
-                                    ix += l.stride
+                                var ip = xin + iy * w + xa * st + dx
+                                if (st == 1) {
+                                    for (xx in xa until xb) { out[orow + xx] += wv * x[ip]; ip++ }
+                                } else {
+                                    for (xx in xa until xb) { out[orow + xx] += wv * x[ip]; ip += st }
                                 }
                             }
                         }
@@ -94,6 +99,7 @@ class Net(weights: InputStream) {
 
     /** Area-average resize of an RGB int buffer (0xRRGGBB) to the network input (B,G,R planes). */
     fun prepare(px: IntArray, sw: Int, sh: Int, out: FloatArray = FloatArray(3 * IH * IW)): FloatArray {
+        if (sw == IW * 4 && sh == IH * 4) return prepare4(px, out)
         val sx = sw.toDouble() / IW; val sy = sh.toDouble() / IH
         val plane = IH * IW
         for (oy in 0 until IH) {
@@ -119,6 +125,28 @@ class Net(weights: InputStream) {
                 out[i] = (b / wsum / 255.0).toFloat()
                 out[plane + i] = (g / wsum / 255.0).toFloat()
                 out[2 * plane + i] = (r / wsum / 255.0).toFloat()
+            }
+        }
+        return out
+    }
+
+    private fun prepare4(px: IntArray, out: FloatArray): FloatArray {
+        val sw = IW * 4; val plane = IH * IW
+        val k = 1f / (16f * 255f)
+        for (oy in 0 until IH) {
+            val r0 = oy * 4 * sw
+            for (ox in 0 until IW) {
+                var r = 0; var g = 0; var b = 0
+                var p = r0 + ox * 4
+                for (dy in 0 until 4) {
+                    for (dx in 0 until 4) {
+                        val c = px[p + dx]
+                        r += (c shr 16) and 0xff; g += (c shr 8) and 0xff; b += c and 0xff
+                    }
+                    p += sw
+                }
+                val i = oy * IW + ox
+                out[i] = b * k; out[plane + i] = g * k; out[2 * plane + i] = r * k
             }
         }
         return out

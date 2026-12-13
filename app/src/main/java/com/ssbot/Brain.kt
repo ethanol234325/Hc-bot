@@ -87,7 +87,8 @@ class Brain(private val cfg: BotConfig) {
 
         // attack direction: learned at each kickoff from which side we spawn on (we attack toward the ball);
         // team colour is only a fallback before the first kickoff.
-        val a = guessedA ?: when (s.myTeam) { "blue" -> 1.0; "orange" -> -1.0; else -> 1.0 }
+        // In both recordings your own goal was on the RIGHT whatever your colour, so default to attacking left.
+        val a = guessedA ?: -1.0
 
         val floor = s.floorY
         val ballH = floor - by              // ball height above a grounded car's centre

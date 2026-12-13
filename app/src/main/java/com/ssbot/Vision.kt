@@ -6,11 +6,11 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Finds the ball and both cars with the neural net, works out which car is ours,
- * and tracks everything over time. Pure Kotlin.
- *
- * Which car is ours: the game draws a green marker above your own car
- * (the boost ring, or the arrow at kickoff). Cars are told apart by team colour.
+ * Finds the ball and the cars with the neural net, then works out who is who:
+ *  - YOUR car has a bright green marker above it (boost ring, or the arrow at kickoff).
+ *  - The OPPONENT has a name tag above it, coloured in their team colour.
+ * Car paint is ignored (bots and decals use any colour).
+ * Only small windows above each car are scanned, so this is cheap. Pure Kotlin.
  */
 class Vision(private val cfg: BotConfig, private val net: Net) {
 
@@ -36,23 +36,32 @@ class Vision(private val cfg: BotConfig, private val net: Net) {
             if (!o.found) null else Pair(o.x + o.vx * (t - tSeen), o.y + o.vy * (t - tSeen))
     }
 
+    /** What we found above one car. */
+    class CarInfo(val p: Net.Peak, val marker: Boolean, val tag: String?)
+    /** A name tag on screen: centre + size normalised, and its colour. */
+    class Tag(val x: Double, val y: Double, val w: Double, val h: Double, val team: String)
+
+    private var cls = ByteArray(0)
+    private var stack = IntArray(0)
+    var lastTags: List<Tag> = emptyList(); private set
+
     private val ballT = Tracker(0.5, 0.3)
     private val meT = Tracker(0.4, 0.4)
-    private val oppT = Tracker(0.4, 0.4)
-    private val teamVotes = ArrayDeque<String>()
+    private val oppT = Tracker(0.4, 0.5)
+    private val oppTeamVotes = ArrayDeque<String>()
     private var floorY = 0.78
-    private val floorHist = ArrayDeque<DoubleArray>()   // (t, y) of cars that look grounded
+    private val floorHist = ArrayDeque<DoubleArray>()
     private var lastT = 0.0
-    private var input = FloatArray(3 * Net.IH * Net.IW)
+    private val input = FloatArray(3 * Net.IH * Net.IW)
 
-    var lastMarkers: List<DoubleArray> = emptyList(); private set
-    var lastCars: List<Pair<Net.Peak, String?>> = emptyList(); private set
+    var lastCars: List<CarInfo> = emptyList(); private set
 
+    /** Our team = the opposite of the opponent's name-tag colour (or forced in settings). */
     fun myTeam(): String? {
         if (cfg.team == "blue" || cfg.team == "orange") return cfg.team
-        if (teamVotes.size < 4) return null
-        val b = teamVotes.count { it == "blue" }
-        return if (b * 2 >= teamVotes.size) "blue" else "orange"
+        if (oppTeamVotes.size < 3) return null
+        val b = oppTeamVotes.count { it == "blue" }
+        return if (b * 2 >= oppTeamVotes.size) "orange" else "blue"
     }
 
     fun process(px: IntArray, w: Int, h: Int, t: Double): GameState {
@@ -64,55 +73,48 @@ class Vision(private val cfg: BotConfig, private val net: Net) {
         val balls = net.peaks(o, 0, 0.45, 3).filterNot { inPanel(it) }
         val cars = net.peaks(o, 1, 0.3, 4).filterNot { inPanel(it) }
 
-        // ---- team colour of each car ----
-        val teamed = cars.map { Pair(it, teamOf(px, w, h, it.x, it.y)) }
-        lastCars = teamed
-        // ---- our green marker (boost ring / kickoff arrow) ----
-        val markers = greenMarkers(px, w, h)
-        lastMarkers = markers
-        for ((c, team) in teamed) {
-            if (team == null) continue
-            for (m in markers) {
-                if (abs(m[0] - c.x) < 0.04 && c.y - m[1] in 0.02..0.16) {
-                    teamVotes.addLast(team); if (teamVotes.size > 40) teamVotes.removeFirst()
-                }
-            }
+        // ---- name tags anywhere on screen (opponent), filtered by the opponent's team once known ----
+        var tags = findTags(px, w, h).filterNot { panel != null && it.x >= panel[0] && it.x <= panel[2] && it.y >= panel[1] && it.y <= panel[3] }
+        val oppTeam = oppTeamSettled()
+        if (oppTeam != null) tags = tags.filter { it.team == oppTeam }
+        lastTags = tags
+        val oppPred = oppT.predict(t)
+        val tag: Tag? = if (oppPred == null) tags.maxByOrNull { it.w * it.h }
+            else tags.minByOrNull { hypot(it.x - oppPred.first, it.y + 1.9 * it.h - oppPred.second) }
+        tag?.let { oppTeamVotes.addLast(it.team); if (oppTeamVotes.size > 40) oppTeamVotes.removeFirst() }
+
+        fun under(tg: Tag, p: Net.Peak) = abs(p.x - tg.x) < 0.05 && p.y - tg.y in 0.0..0.14
+        val infos = cars.map { c -> CarInfo(c, hasMarker(px, w, h, c), if (tag != null && under(tag, c)) tag.team else null) }
+        lastCars = infos
+
+        // ---- who is who ----
+        val mePred = meT.predict(t)
+        fun dist(p: Net.Peak, q: Pair<Double, Double>?) = if (q == null) 9.0 else hypot(p.x - q.first, p.y - q.second)
+        var me: CarInfo? = infos.filter { it.marker && it.tag == null }.minByOrNull { dist(it.p, mePred) }
+        if (me == null) me = infos.filter { it.tag == null && dist(it.p, mePred) < 0.07 }.minByOrNull { dist(it.p, mePred) }
+
+        // opponent: the car under the tag, or (if the net missed the car) a point just below the tag
+        var oppX: Double? = null; var oppY: Double? = null; var oppScore = 0.0
+        val tagged = infos.firstOrNull { it.tag != null && it !== me }
+        if (tagged != null) { oppX = tagged.p.x; oppY = tagged.p.y; oppScore = tagged.p.score }
+        else if (tag != null) { oppX = tag.x; oppY = tag.y + 1.9 * tag.h; oppScore = 0.5 }
+        else {
+            val c = infos.filter { it !== me && !it.marker && dist(it.p, oppPred) < 0.09 }.minByOrNull { dist(it.p, oppPred) }
+            if (c != null) { oppX = c.p.x; oppY = c.p.y; oppScore = c.p.score }
         }
-        val mine = myTeam()
 
-        // ---- assign me / opponent ----
-        // Team colour is the strongest clue once known: we can never be a car painted in the enemy colour.
-        fun colourOf(p: Net.Peak) = teamed.firstOrNull { it.first === p }?.second
-        val carList = teamed.map { it.first }
-        val mePred = meT.predict(t); val oppPred = oppT.predict(t)
-        fun nearest(list: List<Net.Peak>, pred: Pair<Double, Double>?) =
-            if (pred == null) list.maxByOrNull { it.score }
-            else list.minByOrNull { hypot(it.x - pred.first, it.y - pred.second) - it.score * 0.05 }
-        val notEnemy = carList.filter { mine == null || colourOf(it) != (if (mine == "blue") "orange" else "blue") }
-        // 1) car with our green marker right above it (and not enemy-coloured)
-        var meP: Net.Peak? = notEnemy.firstOrNull { c -> markers.any { m -> abs(m[0] - c.x) < 0.04 && c.y - m[1] in 0.02..0.16 } }
-        // 2) a car in our colour
-        if (meP == null && mine != null) meP = nearest(notEnemy.filter { colourOf(it) == mine }, mePred)
-        // 3) an unreadable car right where we just were
-        if (meP == null) meP = closest(notEnemy.filter { colourOf(it) == null || mine == null }, mePred, 0.06)
-
-        val others = carList.filter { it !== meP }
-        var oppP: Net.Peak? = null
-        if (mine != null) oppP = nearest(others.filter { colourOf(it) != null && colourOf(it) != mine }, oppPred)
-        if (oppP == null) oppP = closest(others.filter { colourOf(it) == null || mine == null }, oppPred, 0.08)
-        if (oppP == null && mine == null) oppP = others.filter { it.score > 0.6 }.maxByOrNull { it.score }
-
-        // ---- ball: best score, but stick with the tracked ball if a rival is only slightly better ----
+        // ---- ball ----
         var ballP = balls.firstOrNull()
         val pred = ballT.predict(t)
         if (pred != null && balls.size > 1) {
             val near = balls.minByOrNull { hypot(it.x - pred.first, it.y - pred.second) }!!
             if (near !== ballP && ballP != null && ballP.score - near.score < 0.25) ballP = near
         }
-        if (ballP != null && ballP.score < 0.5 && pred == null) ballP = null   // weak + no history = ignore
+        if (ballP != null && ballP.score < 0.5 && pred == null) ballP = null
 
-        // ---- floor estimate: where cars usually sit (80th percentile of recent car heights) ----
-        for (c in listOfNotNull(meP, oppP)) floorHist.addLast(doubleArrayOf(t, c.y))
+        // ---- floor: where cars usually sit ----
+        me?.let { floorHist.addLast(doubleArrayOf(t, it.p.y)) }
+        oppY?.let { floorHist.addLast(doubleArrayOf(t, it)) }
         while (floorHist.isNotEmpty() && t - floorHist.first()[0] > 4.0) floorHist.removeFirst()
         if (floorHist.size >= 8) {
             val ys = floorHist.map { it[1] }.sorted()
@@ -123,78 +125,90 @@ class Vision(private val cfg: BotConfig, private val net: Net) {
         return GameState(
             t, cfg.mapMode,
             ballT.update(ballP?.x, ballP?.y, ballP?.score ?: 0.0, t),
-            meT.update(meP?.x, meP?.y, meP?.score ?: 0.0, t),
-            oppT.update(oppP?.x, oppP?.y, oppP?.score ?: 0.0, t),
-            mine, w.toDouble() / h, floorY,
+            meT.update(me?.p?.x, me?.p?.y, me?.p?.score ?: 0.0, t),
+            oppT.update(oppX, oppY, oppScore, t),
+            myTeam(), w.toDouble() / h, floorY,
         )
     }
 
-    private fun closest(list: List<Net.Peak>, p: Pair<Double, Double>?, maxD: Double): Net.Peak? {
-        if (p == null) return null
-        val c = list.minByOrNull { hypot(it.x - p.first, it.y - p.second) } ?: return null
-        return if (hypot(c.x - p.first, c.y - p.second) < maxD) c else null
-    }
-
-    private fun hsv(c: Int): IntArray {
+    // ---------- pixel helpers ----------
+    /** 0 = nothing, 1 = green marker, 2 = blue tag, 3 = orange tag, 4 = white text */
+    private fun classify(c: Int): Int {
         val r = (c shr 16) and 0xff; val g = (c shr 8) and 0xff; val b = c and 0xff
         val mx = max(r, max(g, b)); val mn = min(r, min(g, b)); val d = mx - mn
         val s = if (mx == 0) 0 else 255 * d / mx
-        var hh = if (d == 0) 0 else when (mx) {
+        if (mx >= 225 && s <= 120) return 4
+        if (d == 0) return 0
+        var hh = when (mx) {
             r -> 60 * (g - b) / d
             g -> 120 + 60 * (b - r) / d
             else -> 240 + 60 * (r - g) / d
         }
         if (hh < 0) hh += 360
-        return intArrayOf(hh / 2, s, mx)
+        hh /= 2
+        if (hh in 45..90 && s > 170 && mx > 190) return 1
+        if (hh in 103..118 && s in 70..240 && mx >= 150) return 2
+        if (hh in 5..22 && s >= 110 && mx >= 170) return 3
+        return 0
     }
 
-    /** Count orange vs blue/purple paint around a car. */
-    private fun teamOf(px: IntArray, w: Int, h: Int, nx: Double, ny: Double): String? {
-        val r = (0.035 * h).toInt().coerceAtLeast(3)
-        val cx = (nx * w).toInt(); val cy = (ny * h).toInt()
-        var org = 0; var blu = 0
-        var y = max(0, cy - r)
-        while (y < min(h, cy + r / 2)) {
-            var x = max(0, cx - r)
-            while (x < min(w, cx + r)) {
-                val (hh, s, v) = hsv(px[y * w + x])
-                if (hh in 3..22 && s > 120 && v > 90) org++
-                else if (hh in 100..145 && s > 90 && v > 60) blu++
-                x += 1
+    /** Green ring / arrow just above this car? */
+    private fun hasMarker(px: IntArray, w: Int, h: Int, p: Net.Peak): Boolean {
+        val x0 = max(0, ((p.x - 0.035) * w).toInt()); val x1 = min(w, ((p.x + 0.035) * w).toInt())
+        val y0 = max(0, ((p.y - 0.17) * h).toInt()); val y1 = min(h, ((p.y - 0.01) * h).toInt())
+        var n = 0
+        for (y in y0 until y1) for (x in x0 until x1) if (classify(px[y * w + x]) == 1) n++
+        return n >= max(12, (0.00006 * w * h).toInt())
+    }
+
+    private fun oppTeamSettled(): String? {
+        if (oppTeamVotes.size < 8) return null
+        val b = oppTeamVotes.count { it == "blue" }
+        return when { b * 10 >= oppTeamVotes.size * 7 -> "blue"; (oppTeamVotes.size - b) * 10 >= oppTeamVotes.size * 7 -> "orange"; else -> null }
+    }
+
+    /** Name tags: a solid blue/orange rectangle with white text inside. Scans the lower 3/4 of the screen at half resolution. */
+    private fun findTags(px: IntArray, fw: Int, fh: Int): List<Tag> {
+        val w = fw / 2; val h = fh / 2
+        val n = w * h
+        if (cls.size != n) { cls = ByteArray(n); stack = IntArray(n) }
+        val yStart = (0.27 * h).toInt()
+        java.util.Arrays.fill(cls, 0, yStart * w, 0)
+        for (y in yStart until h) {
+            val src = (2 * y) * fw
+            for (x in 0 until w) {
+                val k = classify(px[src + 2 * x])
+                cls[y * w + x] = if (k == 2 || k == 3 || k == 4) k.toByte() else 0
             }
-            y += 1
         }
-        if (org + blu < 6) return null
-        return if (org > blu) "orange" else "blue"
-    }
-
-    /** Bright green blobs (our boost ring / kickoff arrow). Returns [x, y] normalised centres. */
-    private fun greenMarkers(px: IntArray, w: Int, h: Int): List<DoubleArray> {
-        val step = 2
-        val gw = w / step; val gh = h / step
-        val m = BooleanArray(gw * gh)
-        for (gy in (gh * 13 / 100) until (gh * 88 / 100)) for (gx in 0 until gw) {
-            val (hh, s, v) = hsv(px[(gy * step) * w + gx * step])
-            if (hh in 45..90 && s > 170 && v > 190) m[gy * gw + gx] = true
-        }
-        val out = ArrayList<DoubleArray>()
-        val stack = IntArray(gw * gh)
-        for (start in m.indices) {
-            if (!m[start]) continue
-            var sp = 0; stack[sp++] = start; m[start] = false
-            var area = 0; var x0 = gw; var x1 = 0; var y0 = gh; var y1 = 0
+        val out = ArrayList<Tag>()
+        val seen = BooleanArray(n)
+        for (start in yStart * w until n) {
+            val k = cls[start].toInt()
+            if ((k != 2 && k != 3) || seen[start]) continue
+            var sp = 0; stack[sp++] = start; seen[start] = true
+            var area = 0; var x0 = w; var x1 = 0; var y0 = h; var y1 = 0
             while (sp > 0) {
-                val i = stack[--sp]; val x = i % gw; val y = i / gw
+                val i = stack[--sp]; val x = i % w; val y = i / w
                 area++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
-                if (x > 0 && m[i - 1]) { m[i - 1] = false; stack[sp++] = i - 1 }
-                if (x < gw - 1 && m[i + 1]) { m[i + 1] = false; stack[sp++] = i + 1 }
-                if (y > 0 && m[i - gw]) { m[i - gw] = false; stack[sp++] = i - gw }
-                if (y < gh - 1 && m[i + gw]) { m[i + gw] = false; stack[sp++] = i + gw }
+                for (dy in -1..1) for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val xx = x + dx; val yy = y + dy
+                    if (xx < 0 || xx >= w || yy < yStart || yy >= h) continue
+                    val j = yy * w + xx
+                    if (!seen[j] && cls[j].toInt() == k) { seen[j] = true; stack[sp++] = j }
+                }
             }
-            val bw = x1 - x0 + 1; val bh = y1 - y0 + 1; val d = max(bw, bh)
-            if (d < 0.02 * gh || d > 0.09 * gh || area < 6) continue
-            if (bw.toDouble() / bh !in 0.6..1.7) continue
-            out.add(doubleArrayOf((x0 + x1 + 1) / 2.0 / gw, (y0 + y1 + 1) / 2.0 / gh))
+            val bw = x1 - x0 + 1; val bh = y1 - y0 + 1
+            if (bh < 0.014 * h || bh > 0.042 * h || bw < 0.03 * w || bw > 0.13 * w) continue
+            val ar = bw.toDouble() / bh
+            if (ar < 2.5 || ar > 9.0) continue
+            if (area < 0.4 * bw * bh) continue
+            var white = 0
+            for (y in y0..y1) for (x in x0..x1) if (cls[y * w + x].toInt() == 4) white++
+            val fwh = white.toDouble() / (bw * bh)
+            if (fwh < 0.05 || fwh > 0.55) continue
+            out.add(Tag((x0 + x1 + 1) / 2.0 / w, (y0 + y1 + 1) / 2.0 / h, bw.toDouble() / w, bh.toDouble() / h, if (k == 2) "blue" else "orange"))
         }
         return out
     }

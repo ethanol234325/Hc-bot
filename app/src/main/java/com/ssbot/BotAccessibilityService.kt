@@ -324,7 +324,7 @@ class BotAccessibilityService : AccessibilityService() {
             stroke.color = Color.YELLOW; stroke.strokeWidth = 1 * dp; c.drawLine(fx0, fy, fx1, fy, stroke)
             stroke.strokeWidth = 3 * dp
             for ((o, col, name) in listOf(
-                Triple(s.ball, Color.MAGENTA, "ball"), Triple(s.me, Color.GREEN, "you"), Triple(s.opp, Color.RED, "opp"),
+                Triple(s.ball, Color.MAGENTA, "ball"), Triple(s.me, Color.YELLOW, "you"), Triple(s.opp, Color.RED, "opp"),
             )) {
                 if (!o.found) continue
                 val (x, y) = normToView(this, o.x.toFloat(), o.y.toFloat())
