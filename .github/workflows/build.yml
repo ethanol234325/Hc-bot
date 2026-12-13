@@ -1,0 +1,42 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip the project
+        run: |
+          for z in *.zip; do [ -f "$z" ] && unzip -o -q "$z"; done
+          PROJ=$(dirname "$(find . -name settings.gradle.kts -not -path './.git/*' | head -1)")
+          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          echo "Project folder: $PROJ"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build
+        run: gradle -p "$PROJ" assembleDebug --no-daemon
+
+      - name: Publish the APK as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$PROJ/app/build/outputs/apk/debug/app-debug.apk" SSBot.apk
+          gh release create "build-${{ github.run_number }}" SSBot.apk \
+            --title "SS Bot build ${{ github.run_number }}" \
+            --notes "Tap SSBot.apk below to download, then open it to install."
