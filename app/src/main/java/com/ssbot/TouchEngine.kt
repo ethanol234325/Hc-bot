@@ -14,7 +14,7 @@ import kotlin.math.hypot
  */
 class TouchEngine(private val svc: AccessibilityService) {
 
-    companion object { const val SEG = 40L }
+    companion object { const val SEG = 30L }
 
     @Volatile var target = Controls()
     @Volatile var override: Controls? = null   // used by the input test
@@ -51,6 +51,7 @@ class TouchEngine(private val svc: AccessibilityService) {
     /** Where finger i should be right now, in screen pixels, or null = lifted. */
     private fun desired(i: Int, fresh: Boolean): FloatArray? {
         val c = override ?: (if (BotHub.playing) target else null) ?: return null
+        if (c.release) return null
         val cfg = BotHub.cfg
         val (sw, sh) = BotHub.service?.screenSize() ?: return null
         return when (i) {

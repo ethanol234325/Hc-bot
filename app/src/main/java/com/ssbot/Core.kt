@@ -32,6 +32,7 @@ data class Controls(
     val stickY: Float = 0f,   // +1 up
     val jump: Boolean = false,
     val boost: Boolean = false,
+    val release: Boolean = false,   // lift every finger (gives the game a fresh touch afterwards)
 )
 
 class BotConfig {

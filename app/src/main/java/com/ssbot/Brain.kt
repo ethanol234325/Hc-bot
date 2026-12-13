@@ -33,6 +33,8 @@ class Brain(private val cfg: BotConfig) {
     }
 
     companion object {
+        /** Measured on the user's phone: the bot sees the game ~0.2 s late. Everything is projected forward by this. */
+        const val LATENCY = 0.20
         val PROFILES = mapOf(
             "short" to Profile(0.20, 0.16, 0.20, 0.35, 0.35, 0.35, 0.05, 0.03),
             "large" to Profile(0.18, 0.14, 0.24, 0.30, 0.30, 0.45, 0.10, 0.06),
@@ -48,6 +50,9 @@ class Brain(private val cfg: BotConfig) {
     private var guessedA: Double? = null
     private var aerialUntil = -9.0
     private var lastTick = 0.0
+    private var searchSince: Double? = null
+    private var retouchedThisKickoff = false
+
     private var frameDt = 0.07       // smoothed time between frames (reaction delay estimate)
 
     private fun canJump(t: Double) = t - lastJump > 0.9
@@ -76,6 +81,12 @@ class Brain(private val cfg: BotConfig) {
         return macro[0].c
     }
 
+    /** Let go of everything briefly, then the game sees a fresh touch. Slow enough not to be a double-tap. */
+    private fun retouch(t: Double): Controls {
+        macro = arrayListOf(Step(t + 0.30, Controls(release = true)))
+        return macro[0].c
+    }
+
     /** Plain jump (held = higher), stick toward the ball. */
     private fun jumpShot(t: Double, dir: Double): Controls {
         lastJump = t
@@ -93,12 +104,22 @@ class Brain(private val cfg: BotConfig) {
         while (macro.isNotEmpty() && t >= macro[0].until) macro.removeAt(0)
         if (macro.isNotEmpty()) return macro[0].c
 
-        if (!s.me.found || !s.ball.found) { mode = "search"; stillSince = null; return Controls() }
+        if (!s.me.found || !s.ball.found) {
+            mode = "search"; stillSince = null
+            if (searchSince == null) searchSince = t
+            return Controls()
+        }
+        // back after a long break (goal replay, menus): give the game a fresh touch
+        val longBreak = searchSince != null && t - searchSince!! > 1.5
+        searchSince = null
+        if (longBreak) { retouchedThisKickoff = false; mode = "retouch"; return retouch(t) }
 
         val asp = s.aspect
-        val bx = s.ball.x * asp; val by = s.ball.y
+        val L = LATENCY
         val bvx = s.ball.vx * asp; val bvy = s.ball.vy
-        val mx = s.me.x * asp; val my = s.me.y
+        // project ball and car forward by the measured delay (ball can't go below the floor)
+        val bx = s.ball.x * asp + bvx * L; val by = (s.ball.y + bvy * L).coerceAtMost(s.floorY + 0.02)
+        val mx = s.me.x * asp + s.me.vx * asp * L; val my = (s.me.y + s.me.vy * L).coerceAtMost(s.floorY + 0.02)
         val p = (PROFILES[s.mapName] ?: PROFILES["short"]!!).withAggro(cfg.aggro)
 
         // attack direction: learned at each kickoff from which side we spawn on (we attack toward the ball);
@@ -118,6 +139,8 @@ class Brain(private val cfg: BotConfig) {
         } else if (ballSpeed > 0.15) stillSince = null
         val kickoff = stillSince != null && t - stillSince!! > 0.2
         if (kickoff && abs(bx - mx) > 0.2) guessedA = if (mx < bx) 1.0 else -1.0
+        if (kickoff && !retouchedThisKickoff) { retouchedThisKickoff = true; mode = "retouch"; return retouch(t) }
+        if (!kickoff && ballSpeed > 0.15) retouchedThisKickoff = false
         if (kickoff) {
             mode = "kickoff"
             val dir = sign(bx - mx)
@@ -127,7 +150,7 @@ class Brain(private val cfg: BotConfig) {
             val ttc = (distX - 0.06) / max(closing, 0.25)
             // Human kickoffs in the recording: flip ~0.13-0.26 s before contact, at ~0.09 screen heights.
             // Start our flip a reaction-delay earlier so it lands at the same moment.
-            val latency = 0.10 + frameDt
+            val latency = 0.05 + frameDt   // (positions are already projected forward by LATENCY)
             if (canJump(t) && distX < 0.3 && (ttc < 0.16 + latency || distX < 0.08)) {
                 stillSince = null
                 return flip(t, dir, 0.0)
@@ -150,7 +173,7 @@ class Brain(private val cfg: BotConfig) {
 
         // ---- 2) opponent will win the race -> shadow ----
         if (s.opp.found) {
-            val ox = s.opp.x * asp; val oy = s.opp.y
+            val ox = s.opp.x * asp + s.opp.vx * asp * L; val oy = s.opp.y
             val dOpp = hypot(bx - ox, by - oy)
             val oppGoalSide = (ox - bx) * a > 0
             if (oppGoalSide && dOpp + p.challengeMargin < dist && dOpp < 0.2 && dist > 0.25) {
