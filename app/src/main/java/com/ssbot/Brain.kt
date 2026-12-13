@@ -142,20 +142,9 @@ class Brain(private val cfg: BotConfig) {
         if (kickoff && !retouchedThisKickoff) { retouchedThisKickoff = true; mode = "retouch"; return retouch(t) }
         if (!kickoff && ballSpeed > 0.15) retouchedThisKickoff = false
         if (kickoff) {
+            // Clips showed flips sending the car OVER the ball. Drive straight through it on the ground instead.
             mode = "kickoff"
-            val dir = sign(bx - mx)
-            val distX = abs(bx - mx)
-            // Closing speed between us and the ball (camera panning cancels out).
-            val closing = -(bvx - s.me.vx * asp) * dir
-            val ttc = (distX - 0.06) / max(closing, 0.25)
-            // Human kickoffs in the recording: flip ~0.13-0.26 s before contact, at ~0.09 screen heights.
-            // Start our flip a reaction-delay earlier so it lands at the same moment.
-            val latency = 0.05 + frameDt   // (positions are already projected forward by LATENCY)
-            if (canJump(t) && distX < 0.3 && (ttc < 0.16 + latency || distX < 0.08)) {
-                stillSince = null
-                return flip(t, dir, 0.0)
-            }
-            return ctl(dir, 0.0, b = true)
+            return ctl(sign(bx - mx), 0.0, b = true)
         }
 
         // ---- predict where the ball will be when we get there ----
@@ -193,28 +182,26 @@ class Brain(private val cfg: BotConfig) {
         val n = hypot(tdx, tdy).coerceAtLeast(1e-6)
 
         if (meAir) {
-            if (t < aerialUntil) {      // committed aerial: point at the ball and boost
-                mode = "aerial"
-                return ctl(tdx / n, tdy / n, b = true)
-            }
-            // otherwise: don't spin, just face the way we want to go and land
             mode = "landing"
             return ctl(if (abs(tdx) < 0.03) a else sign(tdx), 0.0)
         }
-        // high ball within reach -> aerial
-        if (targetH > p.aerialHeight && targetH < 0.65 && abs(tdx) < p.aerialReach && canJump(t) && s.ball.vy > -0.6) {
-            mode = "aerial"
-            return aerial(t, tdx / n, tdy / n, n)
+        // High ball: don't chase it underneath (that's how it kept whiffing and leaving the goal open).
+        // Stay goal-side and wait for it to come down.
+        if (ballH > 0.25) {
+            mode = "wait"
+            val tx = px - a * 0.15
+            val dx = tx - mx
+            return if (abs(dx) < 0.03) Controls() else ctl(sign(dx), 0.0, b = abs(dx) > 0.4)
         }
-        // medium ball right above/next to us -> jump into it
-        if (targetH in 0.08..p.aerialHeight && abs(tdx) < 0.12 && canJump(t)) {
+        // Ball at bumper/roof height right next to us -> jump into it
+        if (targetH in 0.08..0.22 && abs(tdx) < 0.07 && canJump(t)) {
             mode = "jump"
             return jumpShot(t, if (abs(tdx) < 0.01) a else sign(tdx))
         }
-        // low ball close -> flip into it
-        if (dist < p.flipDist && ballH < 0.08 && canJump(t)) {
+        // Low ball, very close -> flip into it
+        if (dist < 0.10 && ballH < 0.05 && canJump(t)) {
             mode = "flip"
-            return flip(t, if (abs(tdx) < 0.01) a else sign(tdx), 0.15)
+            return flip(t, if (abs(tdx) < 0.01) a else sign(tdx), 0.0)
         }
         mode = if ((bx - mx) * a > 0) "attack" else "clear"
         val dir = if (abs(tdx) < 0.03) a else sign(tdx)
