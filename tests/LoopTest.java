@@ -47,25 +47,26 @@ public class LoopTest {
     }
 
     public static void main(String[] a) throws Exception {
-        for (boolean blackBottom : new boolean[]{false, true}) {
+        for (int cfg = 0; cfg < 3; cfg++) {
+            boolean blackBottom = cfg >= 1, calibBlack = cfg == 1;
             ChessBot bot = new ChessBot();
             bot.level = 1;
             bot.reader.setRect(BX / (double) W, BY / (double) H, (BX + BS) / (double) W, (BY + BS) / (double) H);
             Position screen = new Position();
-            boolean ok = bot.reader.calibrate(render(screen, blackBottom, -1, -1), W, H);
-            System.out.println("calibrate blackBottom=" + blackBottom + " ok=" + ok + " flipped=" + bot.reader.flipped + " thr=" + bot.reader.occThreshold + " " + bot.reader.lastError);
+            boolean ok = bot.reader.calibrate(render(screen, calibBlack, -1, -1), W, H);
+            System.out.println("calibrated as " + (calibBlack ? "black" : "white") + ", playing " + (blackBottom ? "black" : "white") + ":" + " ok=" + ok + " flipped=" + bot.reader.flipped + " thr=" + bot.reader.occThreshold + " " + bot.reader.lastError);
             if (!ok) continue;
             bot.newGame();
             bot.setPlaying(true);
             Search opp = new Search(16);
-            opp.eval.botSide = bot.botColor() ^ 1;
+            opp.eval.botSide = blackBottom ? 0 : 1;
             int hlF = -1, hlT = -1, plies = 0;
             long now = 0;
             StringBuilder moves = new StringBuilder();
             while (plies < 160) {
                 int[] ms = new int[256];
                 if (screen.legalMoves(ms) == 0 || screen.halfmove >= 100 || screen.isRepetition()) break;
-                if (screen.side != bot.botColor()) {
+                if (screen.side != (blackBottom ? 1 : 0)) {
                     Search.Result r = opp.think(screen, 60, 4, null);
                     screen.make(r.move); hlF = Position.sq64(Position.from(r.move)); hlT = Position.sq64(Position.to(r.move));
                     moves.append(Position.uci(r.move)).append(' ');
@@ -76,7 +77,7 @@ public class LoopTest {
                 for (int k = 0; k < 400 && act == null; k++) {
                     now += 150;
                     act = bot.onFrame(render(screen, blackBottom, hlF, hlT), W, H, now);
-                    if (act == null && screen.side == bot.botColor()) Thread.sleep(5);
+                    if (act == null && screen.side == (blackBottom ? 1 : 0)) Thread.sleep(5);
                     if (bot.lost) break;
                 }
                 if (bot.lost) { System.out.println("LOST TRACK at ply " + plies + " fen " + screen.fen()); break; }

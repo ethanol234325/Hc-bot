@@ -105,27 +105,39 @@ public final class BoardReader {
     }
 
     // ---------------- calibration ----------------
-    /** Learn the pieces from a screenshot of the starting position. Returns true on success. */
+    /**
+     * Learn the pieces from a screenshot of the starting position, or of the position after
+     * White's first move (so it works when you play Black). Works with either side at the bottom.
+     */
     public boolean calibrate(int[] px, int w, int h) {
         Feat[][] f = new Feat[8][8];
-        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) f[r][c] = feature(px, w, h, c, r);
-        int minPiece = Integer.MAX_VALUE, maxEmpty = 0;
-        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) {
-            boolean piece = r <= 1 || r >= 6;
-            if (piece) minPiece = Math.min(minPiece, f[r][c].count); else maxEmpty = Math.max(maxEmpty, f[r][c].count);
-        }
-        if (minPiece <= maxEmpty + 4) {
-            lastError = "Can't tell pieces from empty squares. Put the box exactly on the board, at the starting position.";
+        int[] counts = new int[64];
+        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) { f[r][c] = feature(px, w, h, c, r); counts[r * 8 + c] = f[r][c].count; }
+        int[] sorted = counts.clone();
+        java.util.Arrays.sort(sorted);
+        // 32 empty squares and 32 pieces at the start (and still after the first move)
+        if (sorted[32] <= sorted[31] + 4) {
+            lastError = "Can't tell pieces from empty squares. Put the grid exactly on the board, at the start of a game.";
             return false;
         }
-        occThreshold = (minPiece + maxEmpty) / 2;
-        double topLum = 0, botLum = 0;
-        for (int c = 0; c < 8; c++) { topLum += f[0][c].lum + f[1][c].lum; botLum += f[6][c].lum + f[7][c].lum; }
-        boolean blackBottom = topLum > botLum;
+        int thr = (sorted[31] + sorted[32]) / 2;
+        // which colour is at the bottom: compare brightness of the pieces in the top and bottom two rows
+        double topLum = 0, botLum = 0; int topN = 0, botN = 0;
+        for (int c = 0; c < 8; c++) for (int r : new int[]{0, 1, 6, 7}) {
+            Feat x = f[r][c];
+            if (x.count <= thr) continue;
+            if (r <= 1) { topLum += x.lum; topN++; } else { botLum += x.lum; botN++; }
+        }
+        if (topN < 12 || botN < 12) {
+            lastError = "This doesn't look like the start of a game. Start a new game, then calibrate.";
+            return false;
+        }
+        boolean blackBottom = topLum / topN > botLum / botN;
         String back = "RNBQKBNR";
         ArrayList<Sample> ns = new ArrayList<>();
         for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) {
             if (r >= 2 && r <= 5) continue;
+            if (f[r][c].count <= thr) continue;          // that piece has already moved
             boolean topSide = r <= 1;
             int color = topSide ^ blackBottom ? Position.BLACK : Position.WHITE;
             int type;
@@ -136,43 +148,76 @@ public final class BoardReader {
             }
             ns.add(new Sample(f[r][c], type | (color << 3)));
         }
-        synchronized (samples) { samples.clear(); samples.addAll(ns); }
+        java.util.ArrayList<Sample> old;
+        synchronized (samples) { old = new ArrayList<>(samples); samples.clear(); samples.addAll(ns); }
+        int oldThr = occThreshold; boolean oldFlip = flipped, oldCal = calibrated;
+        occThreshold = thr;
         flipped = blackBottom;
         calibrated = true;
-        // self-check
+        // self-check: must read as the start position, or the start plus one White move
         int[] got = read(px, w, h);
-        int[] want = new Position().toSq64();
-        int bad = 0;
-        for (int i = 0; i < 64; i++) if (got[i] != want[i]) bad++;
-        if (bad > 0) {
-            lastError = bad + " squares misread after calibration – try again with the box tighter on the board.";
-            calibrated = false;
+        if (!isStart(got) && !isFirstMove(got)) {
+            int bad = 0; int[] want = new Position().toSq64();
+            for (int i = 0; i < 64; i++) if (got[i] != want[i]) bad++;
+            lastError = "Some squares were misread – move the grid so its lines sit exactly on the squares, then try again.";
+            synchronized (samples) { samples.clear(); samples.addAll(old); }
+            occThreshold = oldThr; flipped = oldFlip; calibrated = oldCal;
             return false;
         }
         lastError = "";
         return true;
     }
 
+    /** True if obs is the position after one legal White move from the start. */
+    public static boolean isFirstMove(int[] obs) {
+        return firstMove(obs) != 0;
+    }
+
+    /** White's first move that produces obs, or 0. */
+    public static int firstMove(int[] obs) {
+        Position p = new Position();
+        int[] ms = new int[256];
+        int n = p.legalMoves(ms);
+        for (int i = 0; i < n; i++) {
+            p.make(ms[i]);
+            boolean eq = java.util.Arrays.equals(p.toSq64(), obs);
+            p.unmake();
+            if (eq) return ms[i];
+        }
+        return 0;
+    }
+
     // ---------------- reading ----------------
-    /** Piece codes for all 64 squares (a1 = 0), using Position's piece encoding. */
-    public int[] read(int[] px, int w, int h) {
+    /** Piece codes in screen order (index = row * 8 + col, top-left first). */
+    public int[] readGrid(int[] px, int w, int h) {
         int[] out = new int[64];
         ArrayList<Sample> ss;
         synchronized (samples) { ss = new ArrayList<>(samples); }
         for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) {
             Feat f = feature(px, w, h, c, r);
-            int file = flipped ? 7 - c : c, rank = flipped ? r : 7 - r;
-            int sq = rank * 8 + file;
-            if (f.count < occThreshold) { out[sq] = 0; continue; }
+            if (f.count < occThreshold) continue;
             double best = Double.MAX_VALUE; int bp = 0;
             for (Sample s : ss) {
                 double d = dist(f, s.f);
                 if (d < best) { best = d; bp = s.piece; }
             }
-            out[sq] = bp;
+            out[r * 8 + c] = bp;
         }
         return out;
     }
+
+    /** Converts a screen-order grid to squares (a1 = 0) for the given orientation. */
+    public static int[] toSquares(int[] grid, boolean blackBottom) {
+        int[] out = new int[64];
+        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) {
+            int file = blackBottom ? 7 - c : c, rank = blackBottom ? r : 7 - r;
+            out[rank * 8 + file] = grid[r * 8 + c];
+        }
+        return out;
+    }
+
+    /** Piece codes for all 64 squares (a1 = 0) using the current orientation. */
+    public int[] read(int[] px, int w, int h) { return toSquares(readGrid(px, w, h), flipped); }
 
     /** Save the learned pieces so calibration survives restarts. */
     public byte[] save() {

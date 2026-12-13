@@ -44,28 +44,43 @@ public final class ChessBot {
     /** Called with each new screenshot (a few times a second). Returns a move to tap, or null. */
     public synchronized Action onFrame(int[] px, int w, int h, long now) {
         if (!reader.calibrated) { status = "Calibrate first: open a new game, then ⚙ Calibrate"; return null; }
-        int[] obs = reader.read(px, w, h);
-        if (lastObs != null && java.util.Arrays.equals(obs, lastObs)) stable++;
-        else { stable = 0; lastObs = obs; }
+        int[] grid = reader.readGrid(px, w, h);
+        if (lastObs != null && java.util.Arrays.equals(grid, lastObs)) stable++;
+        else { stable = 0; lastObs = grid; }
         if (stable < 1) return null;          // wait until the picture stops changing (animations)
 
+        boolean fl = reader.flipped;
+        int[] obs = BoardReader.toSquares(grid, fl), alt = BoardReader.toSquares(grid, !fl);
         int[] cur = game.toSq64();
-        if (close(cur, obs)) {
-            lostReads = 0; lost = false;
-            return onSynced(now);
-        }
+        if (close(cur, obs)) { lostReads = 0; lost = false; return onSynced(now); }
+        if (close(cur, alt)) { setFlipped(!fl); lostReads = 0; lost = false; return onSynced(now); }
 
         // something changed: find the legal move that explains it
         int m = matchMove(game, obs);
         if (m != 0) { apply(m); return null; }
+        m = matchMove(game, alt);
+        if (m != 0) { setFlipped(!fl); apply(m); return null; }
         int[] two = matchTwo(game, obs);
         if (two != null) { apply(two[0]); apply(two[1]); return null; }
 
-        if (BoardReader.isStart(obs)) { newGame(); return null; }
+        // a new game (either side at the bottom), possibly with White's first move already played
+        for (boolean o : new boolean[]{fl, !fl}) {
+            int[] v = BoardReader.toSquares(grid, o);
+            if (BoardReader.isStart(v)) { reader.flipped = o; newGame(); return null; }
+            int fm = BoardReader.firstMove(v);
+            if (fm != 0) { reader.flipped = o; newGame(); apply(fm); return null; }
+        }
 
         lostReads++;
-        if (lostReads > 8) { lost = true; status = "Lost track of the game – press Resync"; }
+        if (lostReads > 8) { lost = true; status = "Lost track of the game – press Sync"; }
         return null;
+    }
+
+    /** Board orientation changed (e.g. switched to playing Black): the bot plays the bottom side. */
+    private void setFlipped(boolean f) {
+        reader.flipped = f;
+        int c = f ? Position.BLACK : Position.WHITE;
+        if (c != botColor) { botColor = c; stopThinking(); gen++; sentMove = 0; result = null; }
     }
 
     private Action onSynced(long now) {
@@ -177,9 +192,17 @@ public final class ChessBot {
     public synchronized void resync(boolean botToMove) {
         if (lastObs == null) return;
         stopThinking();
+        // orientation: White's pieces sit lower on the screen when White is at the bottom
+        double wRow = 0, bRow = 0; int wn = 0, bn = 0;
+        for (int i = 0; i < 64; i++) {
+            int pc = lastObs[i];
+            if (pc == 0) continue;
+            if ((pc >> 3) == 0) { wRow += i / 8; wn++; } else { bRow += i / 8; bn++; }
+        }
+        if (wn > 0 && bn > 0) reader.flipped = wRow / wn < bRow / bn;
         botColor = reader.flipped ? Position.BLACK : Position.WHITE;
         Position p = new Position();
-        p.setBoard(lastObs, botToMove ? botColor : botColor ^ 1);
+        p.setBoard(BoardReader.toSquares(lastObs, reader.flipped), botToMove ? botColor : botColor ^ 1);
         game = p;
         gen++; sentMove = 0; result = null; lost = false; lostReads = 0;
         status = "Resynced – " + (botToMove ? "my move" : "their move");
