@@ -73,9 +73,49 @@ public final class ChessBot {
             if (fm != 0) { reader.flipped = o; newGame(); apply(fm); return null; }
         }
 
+        // nothing explains the board (misread, or the app allowed an unusual move):
+        // once the screen has been steady for about a second, rebuild the game from what's shown
         lostReads++;
-        if (lostReads > 8) { lost = true; status = "Lost track of the game – press Sync"; }
+        if (lostReads >= 6) {
+            if (autoResync(grid)) return null;
+            lost = true; status = "Can't read the board – check nothing covers it";
+        }
         return null;
+    }
+
+    /** Rebuilds the game from the screen. Side to move = opposite of whoever's pieces left squares. */
+    private boolean autoResync(int[] grid) {
+        boolean fl = orientationOf(grid, reader.flipped);
+        int[] obs = BoardReader.toSquares(grid, fl);
+        int wk = 0, bk = 0;
+        for (int pc : obs) { if (pc == Position.KING) wk++; if (pc == (Position.KING | 8)) bk++; }
+        if (wk != 1 || bk != 1) return false;
+        int[] cur = game.toSq64();
+        int[] left = new int[2];
+        for (int i = 0; i < 64; i++) if (cur[i] != 0 && obs[i] == 0) left[cur[i] >> 3]++;
+        int side = left[0] == left[1] ? game.side : (left[0] > left[1] ? Position.BLACK : Position.WHITE);
+        reader.flipped = fl;
+        botColor = fl ? Position.BLACK : Position.WHITE;
+        Position p = new Position();
+        p.setBoard(obs, side);
+        if (p.attacked(p.kingSq[side ^ 1], side)) { side ^= 1; p.setBoard(obs, side); }  // side not to move can't be in check
+        stopThinking();
+        game = p;
+        gen++; sentMove = 0; result = null; lost = false; lostReads = 0;
+        status = "Re-synced from the screen – " + (side == botColor ? "my move" : "their move");
+        return true;
+    }
+
+    /** Guess orientation: White's pieces sit lower on the screen when White is at the bottom. */
+    static boolean orientationOf(int[] grid, boolean fallback) {
+        double wRow = 0, bRow = 0; int wn = 0, bn = 0;
+        for (int i = 0; i < 64; i++) {
+            int pc = grid[i];
+            if (pc == 0) continue;
+            if ((pc >> 3) == 0) { wRow += i / 8; wn++; } else { bRow += i / 8; bn++; }
+        }
+        if (wn == 0 || bn == 0) return fallback;
+        return wRow / wn < bRow / bn;
     }
 
     /** Board orientation changed (e.g. switched to playing Black): the bot plays the bottom side. */
@@ -195,14 +235,7 @@ public final class ChessBot {
     public synchronized void resync(boolean botToMove) {
         if (lastObs == null) return;
         stopThinking();
-        // orientation: White's pieces sit lower on the screen when White is at the bottom
-        double wRow = 0, bRow = 0; int wn = 0, bn = 0;
-        for (int i = 0; i < 64; i++) {
-            int pc = lastObs[i];
-            if (pc == 0) continue;
-            if ((pc >> 3) == 0) { wRow += i / 8; wn++; } else { bRow += i / 8; bn++; }
-        }
-        if (wn > 0 && bn > 0) reader.flipped = wRow / wn < bRow / bn;
+        reader.flipped = orientationOf(lastObs, reader.flipped);
         botColor = reader.flipped ? Position.BLACK : Position.WHITE;
         Position p = new Position();
         p.setBoard(BoardReader.toSquares(lastObs, reader.flipped), botToMove ? botColor : botColor ^ 1);
@@ -217,8 +250,11 @@ public final class ChessBot {
     }
 
     // --------- matching readings to moves ---------
-    /** Same position, allowing one square where only the piece type was misread. */
-    static boolean close(int[] a, int[] b) { return score(a, b) <= 1; }
+    /**
+     * Same position: occupancy and colours must match exactly; piece types may be misread on a few squares
+     * (which squares are occupied, and by which colour, already pins down every move).
+     */
+    static boolean close(int[] a, int[] b) { return score(a, b) <= 6; }
 
     /** 0 = identical; +1 per piece-type misread; +100 per square where occupancy/colour differs. */
     static int score(int[] a, int[] b) {
@@ -240,7 +276,7 @@ public final class ChessBot {
             p.unmake();
             if (s < bestScore) { bestScore = s; best = ms[i]; }
         }
-        return bestScore <= 1 ? best : 0;
+        return bestScore <= 6 ? best : 0;
     }
 
     static int[] matchTwo(Position p, int[] obs) {
@@ -253,7 +289,7 @@ public final class ChessBot {
                 p.make(ms2[j]);
                 int s = score(p.toSq64(), obs);
                 p.unmake();
-                if (s == 0) { p.unmake(); return new int[]{ms[i], ms2[j]}; }
+                if (s <= 6) { p.unmake(); return new int[]{ms[i], ms2[j]}; }
             }
             p.unmake();
         }

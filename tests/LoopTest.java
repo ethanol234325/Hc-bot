@@ -24,6 +24,11 @@ public class LoopTest {
             Color col = light ? LIGHT : DARK;
             if (i == hlFrom || i == hlTo) col = HL;
             g.setColor(col); g.fillRect(x, y, sq, sq);
+            if (p.inCheck() && Position.sq88(i) == p.kingSq[p.side]) {
+                g.setPaint(new RadialGradientPaint(x + sq / 2f, y + sq / 2f, sq * 0.7f, new float[]{0f, 0.45f, 1f},
+                    new Color[]{new Color(255, 0, 0, 255), new Color(231, 0, 0, 160), new Color(169, 0, 0, 0)}));
+                g.fillRect(x, y, sq, sq);
+            }
             // coordinate labels like chess.com
             g.setFont(new Font("DejaVu Sans", Font.BOLD, 13));
             g.setColor(light ? DARK : LIGHT);
@@ -66,7 +71,19 @@ public class LoopTest {
             while (plies < 160) {
                 int[] ms = new int[256];
                 if (screen.legalMoves(ms) == 0 || screen.halfmove >= 100 || screen.isRepetition()) break;
-                if (screen.side != (blackBottom ? 1 : 0)) {
+                if (screen.side != (blackBottom ? 1 : 0) && plies == 30) {
+                    // the opponent's app allows a weird move: teleport one of its pieces to an empty square
+                    int[] bb = screen.toSq64(); int oc = screen.side;
+                    int src = -1, dst = -1;
+                    for (int i = 0; i < 64 && src < 0; i++) { int pc = bb[i]; if (pc != 0 && (pc >> 3) == oc && (pc & 7) == Position.KNIGHT) src = i; }
+                    if (src < 0) for (int i = 0; i < 64 && src < 0; i++) { int pc = bb[i]; if (pc != 0 && (pc >> 3) == oc && (pc & 7) != Position.KING) src = i; }
+                    for (int i = 27; i < 64 && dst < 0; i += 3) if (bb[i] == 0) dst = i;
+                    bb[dst] = bb[src]; bb[src] = 0;
+                    screen.setBoard(bb, oc ^ 1);
+                    hlF = src; hlT = dst; plies++;
+                    moves.append("[teleport] ");
+                    System.out.println("  opponent teleported a piece at ply 30");
+                } else if (screen.side != (blackBottom ? 1 : 0)) {
                     Search.Result r = opp.think(screen, 60, 4, null);
                     screen.make(r.move); hlF = Position.sq64(Position.from(r.move)); hlT = Position.sq64(Position.to(r.move));
                     moves.append(Position.uci(r.move)).append(' ');
@@ -81,6 +98,7 @@ public class LoopTest {
                     if (bot.lost) break;
                 }
                 if (bot.lost) { System.out.println("LOST TRACK at ply " + plies + " fen " + screen.fen()); break; }
+                if (bot.status.startsWith("Re-synced")) System.out.println("  bot: " + bot.status + " (ply " + plies + ")");
                 if (act == null) { System.out.println("no action; status=" + bot.status); break; }
                 // the "app" applies the tapped move (promotions auto-queen)
                 int m = 0; int[] lm = new int[256]; int n = screen.legalMoves(lm);
