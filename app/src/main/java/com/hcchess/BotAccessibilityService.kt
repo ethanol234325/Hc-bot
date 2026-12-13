@@ -286,7 +286,7 @@ class BotAccessibilityService : AccessibilityService() {
         val msg = TextView(this).apply {
             textSize = 13f; setTextColor(Color.WHITE); maxWidth = (320 * dp).toInt()
             text = "1. Start a NEW game in the chess app (starting position)\n" +
-                "2. Drag the box so the grid lines sit on the squares (drag the corners to resize)\n" +
+                "2. Drag the grid roughly over the board (drag the corners to resize) – it snaps into place by itself\n" +
                 "3. Press Learn pieces"
         }
         col.addView(msg)

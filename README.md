@@ -15,7 +15,7 @@ and taps the moves itself. Made for duelling a friend in a custom chess app.
    Greyed out? Tap it once, then Settings → Apps → HC Chess Bot → ⋮ → **Allow restricted settings**.
 2. **Start screen capture** → Entire screen.
 3. Open the chess app and start a **new game**. Drag the panel (by "✥ HC Chess") **off the board**.
-4. **⚙ Calibrate**: fit the blue 8×8 grid onto the board (drag inside to move, drag the yellow corners to resize),
+4. **⚙ Calibrate**: put the blue 8×8 grid roughly over the board (drag inside to move, drag the yellow corners to resize) – it snaps exactly onto the squares by itself,
    then **Learn pieces**. It learns what every piece looks like from the starting position.
    You only need to redo this if the board moves or the piece style changes.
 5. **▶ Start**. The bot plays the side at the **bottom** of the screen.

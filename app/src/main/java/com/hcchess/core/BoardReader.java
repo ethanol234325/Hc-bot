@@ -110,6 +110,7 @@ public final class BoardReader {
      * White's first move (so it works when you play Black). Works with either side at the bottom.
      */
     public boolean calibrate(int[] px, int w, int h) {
+        refineRect(px, w, h);
         Feat[][] f = new Feat[8][8];
         int[] counts = new int[64];
         for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) { f[r][c] = feature(px, w, h, c, r); counts[r * 8 + c] = f[r][c].count; }
@@ -168,6 +169,67 @@ public final class BoardReader {
         return true;
     }
 
+    // ---------------- auto-snap ----------------
+    /**
+     * Nudges the board rectangle so the 8x8 grid sits exactly on the squares. A correctly placed grid has every
+     * square's edge in one flat colour; a misplaced one has edges that run into the neighbouring squares.
+     * Searches shifts of up to a third of a square and size changes of up to 6%.
+     */
+    public void refineRect(int[] px, int w, int h) {
+        double l = left * w, t = top * h, bw = (right - left) * w, bh = (bottom - top) * h;
+        double sqw = bw / 8, sqh = bh / 8;
+        double bestS = Double.MAX_VALUE, bx = 0, by = 0, bz = 1;
+        // coarse
+        for (double z = 0.94; z <= 1.0601; z += 0.01)
+            for (double dy = -0.35; dy <= 0.3501; dy += 0.05)
+                for (double dx = -0.35; dx <= 0.3501; dx += 0.05) {
+                    double sc = gridScore(px, w, h, l + dx * sqw, t + dy * sqh, bw * z, bh * z);
+                    if (sc < bestS) { bestS = sc; bx = dx; by = dy; bz = z; }
+                }
+        // fine
+        double cx = bx, cy = by, cz = bz;
+        for (double z = cz - 0.01; z <= cz + 0.01001; z += 0.002)
+            for (double dy = cy - 0.05; dy <= cy + 0.05001; dy += 0.01)
+                for (double dx = cx - 0.05; dx <= cx + 0.05001; dx += 0.01) {
+                    double sc = gridScore(px, w, h, l + dx * sqw, t + dy * sqh, bw * z, bh * z);
+                    if (sc < bestS) { bestS = sc; bx = dx; by = dy; bz = z; }
+                }
+        double nl = l + bx * sqw, nt = t + by * sqh;
+        left = nl / w; top = nt / h; right = (nl + bw * bz) / w; bottom = (nt + bh * bz) / h;
+    }
+
+    /** Sum over all squares of how much the colours along each square's edge differ from their median. */
+    private static double gridScore(int[] px, int w, int h, double l, double t, double bw, double bh) {
+        double sw = bw / 8, sh = bh / 8;
+        int ns = 10;
+        int[] rr = new int[ns * 4], gg = new int[ns * 4], bb = new int[ns * 4];
+        double total = 0;
+        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) {
+            double sx = l + c * sw, sy = t + r * sh;
+            int k = 0;
+            for (int i = 0; i < ns; i++) {
+                double q = 0.08 + 0.84 * i / (ns - 1);
+                int v;
+                v = px(px, w, h, sx + q * sw, sy + 0.035 * sh); rr[k] = (v >> 16) & 255; gg[k] = (v >> 8) & 255; bb[k++] = v & 255;
+                v = px(px, w, h, sx + q * sw, sy + 0.965 * sh); rr[k] = (v >> 16) & 255; gg[k] = (v >> 8) & 255; bb[k++] = v & 255;
+                v = px(px, w, h, sx + 0.035 * sw, sy + q * sh); rr[k] = (v >> 16) & 255; gg[k] = (v >> 8) & 255; bb[k++] = v & 255;
+                v = px(px, w, h, sx + 0.965 * sw, sy + q * sh); rr[k] = (v >> 16) & 255; gg[k] = (v >> 8) & 255; bb[k++] = v & 255;
+            }
+            int mr = median(rr, k), mg = median(gg, k), mb = median(bb, k);
+            for (int i = 0; i < k; i++) {
+                int d = Math.abs(rr[i] - mr) + Math.abs(gg[i] - mg) + Math.abs(bb[i] - mb);
+                total += Math.min(d, 150);
+            }
+        }
+        return total;
+    }
+
+    private static int median(int[] a, int n) {
+        int[] c = java.util.Arrays.copyOf(a, n);
+        java.util.Arrays.sort(c);
+        return c[n / 2];
+    }
+
     /** True if obs is the position after one legal White move from the start. */
     public static boolean isFirstMove(int[] obs) {
         return firstMove(obs) != 0;
@@ -188,6 +250,13 @@ public final class BoardReader {
     }
 
     // ---------------- reading ----------------
+    /** Piece-cell counts of all 64 squares (for tests / diagnostics). */
+    public int[] debugCounts(int[] px, int w, int h) {
+        int[] o = new int[64];
+        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) o[r * 8 + c] = feature(px, w, h, c, r).count;
+        return o;
+    }
+
     /** Piece codes in screen order (index = row * 8 + col, top-left first). */
     public int[] readGrid(int[] px, int w, int h) {
         int[] out = new int[64];
