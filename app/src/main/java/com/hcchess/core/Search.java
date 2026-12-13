@@ -74,7 +74,7 @@ public final class Search {
         res.move = legal[0];
         if (nLegal == 1) { res.depth = 1; res.pv = uci(legal[0]); return res; }
 
-        int prevScore = 0;
+        int prevScore = 0, sameBest = 0, lastBest = 0;
         for (int d = 1; d <= Math.min(maxDepth, MAXPLY - 4); d++) {
             int alpha = -INF, beta = INF;
             if (d >= 5) { alpha = prevScore - 40; beta = prevScore + 40; }
@@ -93,6 +93,7 @@ public final class Search {
                 if (rootIterBest != 0) res.move = rootIterBest;
                 break;
             }
+            int scoreJump = Math.abs(sc - prevScore);
             prevScore = sc;
             if (pvLen[0] > 0 && pv[0][0] != 0) res.move = pv[0][0];
             res.score = sc; res.depth = d; res.nodes = nodes;
@@ -103,6 +104,10 @@ public final class Search {
             long el = System.currentTimeMillis() - start;
             if (Math.abs(sc) > MATE - 100 && d >= 6) break;
             if (el > timeMs * 0.55) break;   // next iteration would not finish
+            // easy move: same best move for several depths and a stable score -> stop early
+            sameBest = res.move == lastBest ? sameBest + 1 : 0;
+            lastBest = res.move;
+            if (d >= 8 && sameBest >= 4 && scoreJump < 30 && el > timeMs * 0.25) break;
         }
         res.nodes = nodes;
         return res;

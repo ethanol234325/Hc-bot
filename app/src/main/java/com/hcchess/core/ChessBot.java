@@ -45,9 +45,11 @@ public final class ChessBot {
     public synchronized Action onFrame(int[] px, int w, int h, long now) {
         if (!reader.calibrated) { status = "Calibrate first: open a new game, then ⚙ Calibrate"; return null; }
         int[] grid = reader.readGrid(px, w, h);
-        if (lastObs != null && java.util.Arrays.equals(grid, lastObs)) stable++;
-        else { stable = 0; lastObs = grid; }
-        if (stable < 1) return null;          // wait until the picture stops changing (animations)
+        // stable = same occupancy and colours as last read; a flickering piece type doesn't count as movement
+        if (lastObs != null && score(grid, lastObs) < 100) stable++;
+        else stable = 0;
+        lastObs = grid;
+        if (stable < 1) return null;          // wait until pieces stop moving (animations)
 
         boolean fl = reader.flipped;
         int[] obs = BoardReader.toSquares(grid, fl), alt = BoardReader.toSquares(grid, !fl);
@@ -97,7 +99,7 @@ public final class ChessBot {
         if (!playing) { status = "My move – press ▶ Start to play"; return null; }
         if (sentMove != 0) {
             // the move was tapped but the board hasn't changed yet
-            if (now - sentAt > 2500) {
+            if (now - sentAt > 1600) {
                 retries++;
                 sentAt = now;
                 status = retries >= 3 ? "My move isn't registering – try Tap mode: Drag" : "Retrying " + Position.uci(sentMove);
@@ -133,9 +135,10 @@ public final class ChessBot {
             case 3: time = 5000; depth = 64; break;
             default: time = 2000; depth = 64;
         }
+        final long budget = game.fullmove <= 6 ? time / 2 : time;   // openings don't need deep thought
         status = "Thinking…";
         Thread t = new Thread(() -> {
-            Search.Result r = search.think(p, time, depth, (d, sc, nodes, pv) -> {
+            Search.Result r = search.think(p, budget, depth, (d, sc, nodes, pv) -> {
                 info = "depth " + d + "  " + fmtScore(sc) + "  " + pv;
             });
             synchronized (ChessBot.this) {
