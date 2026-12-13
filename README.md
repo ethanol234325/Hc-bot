@@ -11,23 +11,22 @@
 To change something later: edit the code (or upload a new zip) and commit. A new release builds by itself and installs over the old app.
 
 ## First run
-1. Open SS Bot → **Turn on accessibility** → find SS Bot → turn it on.
-   Greyed out? Settings → Apps → SS Bot → ⋮ → **Allow restricted settings**, then try again.
-2. **Start screen capture** → choose Entire screen.
-3. Open Sideswipe. The floating panel shows up. Drag it by "✥ SS Bot" to a spot with no game buttons.
-4. In a match tap **⚙ Setup**:
-   - Drag STICK, JUMP, BOOST onto the game's buttons (Stick −/+ sets how far the bot pushes the stick).
-   - Drag the green box corners onto the edges of the field.
-   - Tap **Learn ball** while the ball is on screen.
-   - Do it again on the other map (**Field: Short/Large**).
-   - **Test** presses jump, boost, then the stick right/left/up/down. Check they land.
-   - **✓ Done** saves.
-5. Set **Car** to your bot's colour, then tap **▶ Start**. **👁 Debug** shows what it sees.
+1. Open SS Bot → **Turn on accessibility** → SS Bot → on.
+   Greyed out? Tap it once, then Settings → Apps → SS Bot → ⋮ → **Allow restricted settings**.
+2. **Start screen capture** → Entire screen.
+3. Open Sideswipe. Drag the panel by "✥ SS Bot" away from the game buttons.
+4. Optional: **⚙ Setup → Test**. It presses jump, boost, then the stick right/left/up/down. The button positions come from your own recording, so they should already line up.
+5. **▶ Start**. **👁 Debug** shows what the bot sees.
+
+## How it sees (v2)
+- A small neural network (`assets/net.bin`, run by `Net.kt` in plain Kotlin) finds the ball and the cars. It was trained on your short-stack recording.
+- Your car is the one with the green boost ring or kickoff arrow above it. After that it's tracked by team colour. **Car: Auto** works this out; you can also force Blue or Orange.
+- The camera moves, so the brain works in on-screen positions: floor height comes from where the cars usually sit, and distances are measured in screen heights.
 
 ## Panel
-- **Map** Auto / Short / Large – Auto picks by ball size.
-- **Style** Calm / Normal / Aggro – how much it challenges and how high it goes for aerials.
-- The status line shows the map, what it's doing (kickoff, attack, shadow, retreat, aerial, flip) and the fps.
+- **Map** Short / Large (large is untuned for now).
+- **Style** Calm / Normal / Aggro.
+- The status line shows what it's doing, the fps, and which team it thinks you are.
 
 ## Oppo / ColorOS
 Battery → SS Bot → allow background activity. Allow auto-launch. Lock SS Bot in Recents.

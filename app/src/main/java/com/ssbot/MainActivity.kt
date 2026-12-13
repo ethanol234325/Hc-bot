@@ -44,13 +44,13 @@ class MainActivity : Activity() {
         button("Stop screen capture") { stopService(Intent(this, CaptureService::class.java)); refresh() }
         text("How to use", 18f, true)
         text(
-            "• Step 1: find \"SS Bot\" under Downloaded/Installed apps and turn it on.\n" +
-            "  If it's greyed out: App info → ⋮ (top right) → Allow restricted settings, then try again.\n" +
-            "• Step 2: when asked, pick \"Entire screen\" (or Sideswipe only).\n" +
-            "• Open Sideswipe. A small SS Bot panel floats on top.\n" +
-            "• First time: press Setup on the panel during a match, drag the circles onto the stick, jump and boost buttons, and the green box onto the edges of the field. Do it once on the short stack map and once on the large map (Field: Short/Large). Press \"Learn ball\" on each map while the ball is visible.\n" +
-            "• Press Test to check the taps land. Then press Start.\n" +
-            "• Drag the panel by its title so it isn't over any game button."
+            "• Step 1: find \"SS Bot\" under Downloaded apps and turn it on.\n" +
+            "  If it's greyed out: tap it once, then Settings → Apps → SS Bot → ⋮ → Allow restricted settings.\n" +
+            "• Step 2: when asked, pick \"Entire screen\".\n" +
+            "• Open Sideswipe. The SS Bot panel floats on top – drag it by its title away from the game buttons.\n" +
+            "• The bot finds the ball, the cars and which car is yours by itself (your car has the green boost ring / arrow).\n" +
+            "• Jump/boost button positions are already set for your phone. Press ⚙ Setup → Test once to check the taps land.\n" +
+            "• Press ▶ Start. 👁 Debug shows what it sees."
         )
         text("Oppo / ColorOS tips", 18f, true)
         text(

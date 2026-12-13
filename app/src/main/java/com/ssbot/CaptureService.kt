@@ -27,7 +27,7 @@ class CaptureService : Service() {
     companion object {
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
-        const val CAP_W = 480          // capture width; height follows the screen's aspect
+        const val CAP_W = 960          // capture width; height follows the screen's aspect
     }
 
     private var projection: MediaProjection? = null
@@ -35,9 +35,11 @@ class CaptureService : Service() {
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
 
+    private var net: Net? = null
     private var vision: Vision? = null
     private var brain: Brain? = null
     private var pixels = IntArray(0)
+    private var bytes = ByteArray(0)
     private val t0 = SystemClock.elapsedRealtimeNanos()
     private var lastFrame = 0L
     private var fpsCount = 0
@@ -76,7 +78,9 @@ class CaptureService : Service() {
         val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         reader = r
         BotHub.load(this)
-        vision = Vision(BotHub.cfg)
+        val n = Net(assets.open("net.bin"))
+        net = n
+        vision = Vision(BotHub.cfg, n)
         brain = Brain(BotHub.cfg)
         r.setOnImageAvailableListener({ onFrame(it, w, h) }, handler)
         display = proj.createVirtualDisplay(
@@ -91,21 +95,24 @@ class CaptureService : Service() {
         val img = try { r.acquireLatestImage() } catch (e: Exception) { null } ?: return
         try {
             val now = SystemClock.elapsedRealtime()
-            if (now - lastFrame < 30) return          // ~30 fps is plenty
+            if (now - lastFrame < 33) return          // ~30 fps max
             lastFrame = now
             val plane = img.planes[0]
             val buf = plane.buffer
             val rowStride = plane.rowStride
             val pxStride = plane.pixelStride
+            buf.rewind()
+            if (bytes.size < buf.remaining()) bytes = ByteArray(buf.remaining())
+            val len = buf.remaining()
+            buf.get(bytes, 0, len)
             if (pixels.size != w * h) pixels = IntArray(w * h)
             for (y in 0 until h) {
                 var idx = y * rowStride
                 val row = y * w
                 for (x in 0 until w) {
-                    val rr = buf.get(idx).toInt() and 0xff
-                    val gg = buf.get(idx + 1).toInt() and 0xff
-                    val bb = buf.get(idx + 2).toInt() and 0xff
-                    pixels[row + x] = (rr shl 16) or (gg shl 8) or bb
+                    if (idx + 2 >= len) break
+                    pixels[row + x] = ((bytes[idx].toInt() and 0xff) shl 16) or
+                        ((bytes[idx + 1].toInt() and 0xff) shl 8) or (bytes[idx + 2].toInt() and 0xff)
                     idx += pxStride
                 }
             }
@@ -115,7 +122,7 @@ class CaptureService : Service() {
 
         if (BotHub.resetBrain) {
             BotHub.resetBrain = false
-            vision = Vision(BotHub.cfg); brain = Brain(BotHub.cfg)
+            net?.let { vision = Vision(BotHub.cfg, it) }; brain = Brain(BotHub.cfg)
         }
         val t = (SystemClock.elapsedRealtimeNanos() - t0) / 1e9
         val state = vision!!.process(pixels, w, h, t)
@@ -149,6 +156,7 @@ class CaptureService : Service() {
         reader?.close(); reader = null
         projection?.stop(); projection = null
         thread?.quitSafely(); thread = null
+        net?.close(); net = null
         BotHub.service?.refreshPanel()
         super.onDestroy()
     }

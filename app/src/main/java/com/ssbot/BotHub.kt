@@ -18,32 +18,22 @@ object BotHub {
     fun load(ctx: Context) {
         val sp = ctx.getSharedPreferences(P, Context.MODE_PRIVATE)
         val c = cfg   // update in place so Vision/Brain keep seeing the same object
-        c.team = sp.getString("team", c.team)!!
-        c.mapMode = sp.getString("mapMode", c.mapMode)!!
+        c.team = sp.getString("team2", c.team)!!
+        c.mapMode = sp.getString("map2", c.mapMode)!!
         c.aggro = sp.getInt("aggro", c.aggro)
-        fun pt(k: String, d: Pt) = Pt(sp.getFloat("${k}x", d.x), sp.getFloat("${k}y", d.y))
+        fun pt(k: String, d: Pt) = Pt(sp.getFloat("${k}x2", d.x), sp.getFloat("${k}y2", d.y))
         c.stick = pt("stick", c.stick); c.jump = pt("jump", c.jump); c.boost = pt("boost", c.boost)
-        c.stickRadius = sp.getFloat("stickR", c.stickRadius)
-        for (m in listOf("short", "large")) {
-            val f = c.field[m]!!
-            for (i in 0..3) f[i] = sp.getFloat("field_${m}_$i", f[i])
-            c.ballRadius[m] = sp.getFloat("ballR_$m", c.ballRadius[m]!!)
-        }
+        c.stickRadius = sp.getFloat("stickR2", c.stickRadius)
     }
 
     fun save(ctx: Context) {
         val c = cfg
         val e = ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit()
-        e.putString("team", c.team).putString("mapMode", c.mapMode).putInt("aggro", c.aggro)
+        e.putString("team2", c.team).putString("map2", c.mapMode).putInt("aggro", c.aggro)
         for ((k, p) in listOf("stick" to c.stick, "jump" to c.jump, "boost" to c.boost)) {
-            e.putFloat("${k}x", p.x).putFloat("${k}y", p.y)
+            e.putFloat("${k}x2", p.x).putFloat("${k}y2", p.y)
         }
-        e.putFloat("stickR", c.stickRadius)
-        for (m in listOf("short", "large")) {
-            val f = c.field[m]!!
-            for (i in 0..3) e.putFloat("field_${m}_$i", f[i])
-            e.putFloat("ballR_$m", c.ballRadius[m]!!)
-        }
+        e.putFloat("stickR2", c.stickRadius)
         e.apply()
     }
 }

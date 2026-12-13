@@ -178,10 +178,12 @@ class BotAccessibilityService : AccessibilityService() {
                 text = if (BotHub.playing) "■ Stop" else "▶ Start"
                 (background as GradientDrawable).setColor(if (BotHub.playing) Color.rgb(170, 40, 40) else Color.rgb(30, 140, 70))
             }
-            buttons["map"]?.text = "Map: " + c.mapMode.replaceFirstChar { it.uppercase() }
+            buttons["map"]?.text = if (c.mapMode == "large") "Map: Large" else "Map: Short"
             buttons["team"]?.apply {
                 text = "Car: " + c.team.replaceFirstChar { it.uppercase() }
-                (background as GradientDrawable).setColor(if (c.team == "blue") Color.rgb(30, 90, 190) else Color.rgb(210, 110, 20))
+                (background as GradientDrawable).setColor(when (c.team) {
+                    "blue" -> Color.rgb(30, 90, 190); "orange" -> Color.rgb(210, 110, 20); else -> Color.rgb(55, 60, 72)
+                })
             }
             buttons["style"]?.text = when (c.aggro) { -1 -> "Style: Calm"; 1 -> "Style: Aggro"; else -> "Style: Normal" }
             buttons["debug"]?.alpha = if (debugView != null) 1f else 0.6f
@@ -194,7 +196,7 @@ class BotAccessibilityService : AccessibilityService() {
             statusTv?.text = if (!BotHub.captureActive) "Capture off – tap ☰ to start it"
             else {
                 fun f(o: Obj?) = if (o?.found == true) "✓" else "✗"
-                "${s?.mapName ?: "-"} • ${BotHub.mode} • ${BotHub.fps.toInt()}fps\nball ${f(s?.ball)}  me ${f(s?.me)}  opp ${f(s?.opp)}"
+                "${BotHub.mode} • ${BotHub.fps.toInt()}fps • you: ${s?.myTeam ?: "?"}\nball ${f(s?.ball)}  you ${f(s?.me)}  opp ${f(s?.opp)}"
             }
             debugView?.invalidate()
             ui.postDelayed(this, if (debugView != null) 66 else 250)
@@ -215,13 +217,13 @@ class BotAccessibilityService : AccessibilityService() {
 
     private fun cycleMap() {
         val c = BotHub.cfg
-        c.mapMode = when (c.mapMode) { "auto" -> "short"; "short" -> "large"; else -> "auto" }
+        c.mapMode = if (c.mapMode == "short") "large" else "short"
         BotHub.save(this); refreshPanel()
     }
 
     private fun cycleTeam() {
         val c = BotHub.cfg
-        c.team = if (c.team == "blue") "orange" else "blue"
+        c.team = when (c.team) { "auto" -> "blue"; "blue" -> "orange"; else -> "auto" }
         BotHub.resetBrain = true
         BotHub.save(this); refreshPanel()
     }
@@ -260,23 +262,11 @@ class BotAccessibilityService : AccessibilityService() {
             background = GradientDrawable().apply { cornerRadius = 10 * dp; setColor(Color.argb(220, 20, 22, 28)) }
             val p = (4 * dp).toInt(); setPadding(p, p, p, p)
         }
-        val fieldBtn = chip("Field: Short") {}
-        fieldBtn.setOnClickListener {
-            canvas.map = if (canvas.map == "short") "large" else "short"
-            fieldBtn.text = "Field: " + canvas.map.replaceFirstChar { it.uppercase() }
-            canvas.invalidate()
-        }
-        bar.addView(fieldBtn)
         bar.addView(chip("Stick −") { BotHub.cfg.stickRadius = (BotHub.cfg.stickRadius - 0.005f).coerceAtLeast(0.02f); canvas.invalidate() })
         bar.addView(chip("Stick +") { BotHub.cfg.stickRadius = (BotHub.cfg.stickRadius + 0.005f).coerceAtMost(0.15f); canvas.invalidate() })
-        bar.addView(chip("Learn ball") {
-            val s = BotHub.lastState
-            if (!BotHub.captureActive) toast("Start screen capture first")
-            else if (s == null || !s.ball.found) toast("Can't see the ball right now")
-            else {
-                BotHub.cfg.ballRadius[canvas.map] = s.ball.r.toFloat()
-                toast("Ball size saved for ${canvas.map}: %.3f".format(s.ball.r))
-            }
+        bar.addView(chip("Reset") {
+            val d = BotConfig(); val c = BotHub.cfg
+            c.stick = d.stick; c.jump = d.jump; c.boost = d.boost; c.stickRadius = d.stickRadius; canvas.invalidate()
         })
         bar.addView(chip("Test") { runInputTest(root) })
         bar.addView(chip("✓ Done", Color.rgb(30, 140, 70)) {
@@ -293,7 +283,7 @@ class BotAccessibilityService : AccessibilityService() {
 
         wm.addView(root, overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, true))
         calibRoot = root
-        toast("Drag the circles onto the game buttons and the green box onto the field")
+        toast("Check the circles sit on your jump and boost buttons, then press Test")
     }
 
     /** Hides the setup screen, presses jump, boost, then moves the stick each way. */
@@ -328,62 +318,51 @@ class BotAccessibilityService : AccessibilityService() {
 
         override fun onDraw(c: Canvas) {
             val s = BotHub.lastState ?: return
-            val (sw, _) = screenSize()
-            val f = BotHub.cfg.field[s.mapName]!!
-            val (x0, y0) = normToView(this, f[0], f[1]); val (x1, y1) = normToView(this, f[2], f[3])
-            stroke.color = Color.GREEN; c.drawRect(x0, y0, x1, y1, stroke)
+            val (_, sh) = screenSize()
+            val (fx0, fy) = normToView(this, 0f, s.floorY.toFloat())
+            val (fx1, _) = normToView(this, 1f, s.floorY.toFloat())
+            stroke.color = Color.YELLOW; stroke.strokeWidth = 1 * dp; c.drawLine(fx0, fy, fx1, fy, stroke)
+            stroke.strokeWidth = 3 * dp
             for ((o, col, name) in listOf(
-                Triple(s.ball, Color.MAGENTA, "ball"), Triple(s.me, Color.GREEN, "me"), Triple(s.opp, Color.RED, "opp"),
+                Triple(s.ball, Color.MAGENTA, "ball"), Triple(s.me, Color.GREEN, "you"), Triple(s.opp, Color.RED, "opp"),
             )) {
                 if (!o.found) continue
-                val (x, y) = normToView(this, o.sx.toFloat(), o.sy.toFloat())
+                val (x, y) = normToView(this, o.x.toFloat(), o.y.toFloat())
                 stroke.color = col
-                c.drawCircle(x, y, maxOf(10 * dp, (o.r * sw).toFloat()), stroke)
+                c.drawCircle(x, y, 0.045f * sh, stroke)
                 c.drawText(name, x + 14 * dp, y - 14 * dp, text)
             }
             val ctl = engine?.target ?: Controls()
-            c.drawText("${s.mapName}  ${BotHub.mode}  stick(%.1f,%.1f) J=${if (ctl.jump) 1 else 0} B=${if (ctl.boost) 1 else 0}"
-                .format(ctl.stickX, ctl.stickY), x0 + 8 * dp, y1 - 8 * dp, text)
+            c.drawText("${BotHub.mode}  stick(%.1f,%.1f) J=${if (ctl.jump) 1 else 0} B=${if (ctl.boost) 1 else 0}"
+                .format(ctl.stickX, ctl.stickY), 20 * dp, 60 * dp, text)
         }
     }
 
     private inner class CalibView(ctx: Context) : View(ctx) {
-        var map = "short"
         private var drag: String? = null
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * dp }
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14 * dp; color = Color.YELLOW; isFakeBoldText = true }
 
         private fun handles(): Map<String, Pair<Float, Float>> {
-            val c = BotHub.cfg; val f = c.field[map]!!
+            val c = BotHub.cfg
             return mapOf(
                 "stick" to normToView(this, c.stick.x, c.stick.y),
                 "jump" to normToView(this, c.jump.x, c.jump.y),
                 "boost" to normToView(this, c.boost.x, c.boost.y),
-                "tl" to normToView(this, f[0], f[1]),
-                "br" to normToView(this, f[2], f[3]),
             )
         }
 
         override fun onDraw(c: Canvas) {
             val h = handles(); val (sw, _) = screenSize()
-            val (x0, y0) = h["tl"]!!; val (x1, y1) = h["br"]!!
-            stroke.color = Color.GREEN; c.drawRect(x0, y0, x1, y1, stroke)
-            text.color = Color.GREEN
-            c.drawText("field ($map) – drag the corners", x0 + 10 * dp, y0 + 22 * dp, text)
-            fill.color = Color.GREEN
-            c.drawCircle(x0, y0, 12 * dp, fill); c.drawCircle(x1, y1, 12 * dp, fill)
-
             val (scx, scy) = h["stick"]!!
             stroke.color = Color.CYAN
             c.drawCircle(scx, scy, BotHub.cfg.stickRadius * sw, stroke)
             c.drawLine(scx - 12 * dp, scy, scx + 12 * dp, scy, stroke); c.drawLine(scx, scy - 12 * dp, scx, scy + 12 * dp, stroke)
-            text.color = Color.CYAN; c.drawText("STICK", scx - 20 * dp, scy - BotHub.cfg.stickRadius * sw - 6 * dp, text)
-
+            text.color = Color.CYAN; c.drawText("STICK (where your thumb starts)", scx - 60 * dp, scy - BotHub.cfg.stickRadius * sw - 6 * dp, text)
             for ((k, col) in listOf("jump" to Color.YELLOW, "boost" to Color.rgb(255, 120, 255))) {
                 val (x, y) = h[k]!!
-                stroke.color = col; c.drawCircle(x, y, 26 * dp, stroke)
-                text.color = col; c.drawText(k.uppercase(), x - 20 * dp, y - 32 * dp, text)
+                stroke.color = col; c.drawCircle(x, y, 30 * dp, stroke)
+                text.color = col; c.drawText(k.uppercase(), x - 20 * dp, y - 36 * dp, text)
             }
         }
 
@@ -392,18 +371,16 @@ class BotAccessibilityService : AccessibilityService() {
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
                     drag = handles().entries.minByOrNull { hypot(it.value.first - e.x, it.value.second - e.y) }
-                        ?.takeIf { hypot(it.value.first - e.x, it.value.second - e.y) < 60 * dp }?.key
+                        ?.takeIf { hypot(it.value.first - e.x, it.value.second - e.y) < 70 * dp }?.key
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val k = drag ?: return true
                     val (nx, ny) = viewToNorm(this, e.x, e.y)
-                    val c = BotHub.cfg; val f = c.field[map]!!
+                    val c = BotHub.cfg
                     when (k) {
                         "stick" -> c.stick = Pt(nx, ny)
                         "jump" -> c.jump = Pt(nx, ny)
                         "boost" -> c.boost = Pt(nx, ny)
-                        "tl" -> { f[0] = minOf(nx, f[2] - 0.1f); f[1] = minOf(ny, f[3] - 0.1f) }
-                        "br" -> { f[2] = maxOf(nx, f[0] + 0.1f); f[3] = maxOf(ny, f[1] + 0.1f) }
                     }
                     invalidate()
                 }
