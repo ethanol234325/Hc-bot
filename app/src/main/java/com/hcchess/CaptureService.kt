@@ -5,6 +5,12 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.provider.MediaStore
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
@@ -120,6 +126,7 @@ class CaptureService : Service() {
             Hub.calibrateAt = 0
             val ok = bot.reader.calibrate(pixels, w, h)
             if (ok) { bot.newGame(); Hub.save(this) }
+            else saveSnapshot(w, h, "calibration failed: " + bot.reader.lastError)
             val msg = if (ok) {
                 "Learned the pieces ✓  I'm " + (if (bot.reader.flipped) "Black" else "White") + " (bottom side)"
             } else bot.reader.lastError
@@ -129,8 +136,79 @@ class CaptureService : Service() {
         }
         if (calAt > 0) return     // overlay may still be on screen: don't read the board
 
+        val snapAt = Hub.snapshotAt
+        if (snapAt > 0 && now >= snapAt) { Hub.snapshotAt = 0; saveSnapshot(w, h, "manual") }
+
         val action = try { bot.onFrame(pixels, w, h, now) } catch (e: Exception) { null }
         if (action != null) Hub.service?.performMove(action)
+    }
+
+    /** Saves the captured frame with the grid and what was read on each square, to Pictures/HCChess. */
+    private fun saveSnapshot(w: Int, h: Int, why: String) {
+        try {
+            val bot = Hub.bot
+            val r = bot.reader
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val arr = IntArray(w * h) { pixels[it] or -0x1000000 }
+            bmp.setPixels(arr, 0, w, 0, 0, w, h)
+            val c = Canvas(bmp)
+            val line = Paint().apply { color = Color.CYAN; strokeWidth = 1f; style = Paint.Style.STROKE }
+            val l = (r.left * w).toFloat(); val t = (r.top * h).toFloat()
+            val rr = (r.right * w).toFloat(); val bb = (r.bottom * h).toFloat()
+            for (i in 0..8) {
+                val x = l + (rr - l) * i / 8; val y = t + (bb - t) * i / 8
+                c.drawLine(x, t, x, bb, line); c.drawLine(l, y, rr, y, line)
+            }
+            val sqW = (rr - l) / 8; val sqH = (bb - t) / 8
+            val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = maxOf(10f, sqH * 0.28f); isFakeBoldText = true }
+            val bg = Paint().apply { color = Color.argb(200, 0, 0, 0) }
+            val counts = r.debugCounts(pixels, w, h)
+            val grid = if (r.calibrated) r.readGrid(pixels, w, h) else null
+            for (row in 0 until 8) for (col in 0 until 8) {
+                val i = row * 8 + col
+                val pc = grid?.get(i) ?: 0
+                val name = if (pc == 0) "·" else {
+                    val ch = "?PNBRQK"[pc and 7]
+                    if ((pc shr 3) == 0) ch.toString() else ch.lowercaseChar().toString()
+                }
+                val label = "$name ${counts[i]}"
+                val x = l + col * sqW + 2; val y = t + row * sqH + txt.textSize + 1
+                c.drawRect(x - 1, y - txt.textSize, x + txt.measureText(label) + 2, y + 3, bg)
+                txt.color = if (counts[i] >= r.occThreshold) Color.YELLOW else Color.WHITE
+                c.drawText(label, x, y, txt)
+            }
+            val info = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 22f }
+            val lines = listOf(
+                "HC Chess snapshot ($why)",
+                "capture ${w}x$h  calibrated=${r.calibrated}  blackBottom=${r.flipped}  threshold=${r.occThreshold}",
+                "grid %.3f %.3f %.3f %.3f".format(r.left, r.top, r.right, r.bottom),
+                "status: ${bot.status}",
+            )
+            c.drawRect(0f, 0f, w.toFloat(), 30f * lines.size + 10, bg)
+            lines.forEachIndexed { k, s -> c.drawText(s, 8f, 28f + 30f * k, info) }
+
+            val name = "hcchess_" + System.currentTimeMillis() + ".png"
+            val saved: String
+            if (Build.VERSION.SDK_INT >= 29) {
+                val cv = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/HCChess")
+                }
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
+                    ?: throw IllegalStateException("gallery refused the file")
+                contentResolver.openOutputStream(uri)!!.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                saved = "Pictures/HCChess/$name"
+            } else {
+                val f = java.io.File(getExternalFilesDir(null), name)
+                f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                saved = f.absolutePath
+            }
+            bmp.recycle()
+            Hub.service?.showToast("Snapshot saved: $saved")
+        } catch (e: Exception) {
+            Hub.service?.showToast("Snapshot failed: ${e.message}")
+        }
     }
 
     private fun startAsForeground() {

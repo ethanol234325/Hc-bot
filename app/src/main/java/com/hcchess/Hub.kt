@@ -10,6 +10,7 @@ object Hub {
     @Volatile var captureActive = false
     @Volatile var service: BotAccessibilityService? = null
     @Volatile var dragMode = false            // false = tap from, tap to; true = drag the piece
+    @Volatile var snapshotAt = 0L             // >0: save what the bot sees on the first frame after this time
     @Volatile var calibrateAt = 0L            // >0: calibrate on the first frame after this time
     @Volatile var calibrateResult: ((Boolean, String) -> Unit)? = null
     @Volatile var rectSet = false

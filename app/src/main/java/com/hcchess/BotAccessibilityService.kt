@@ -146,6 +146,8 @@ class BotAccessibilityService : AccessibilityService() {
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
+    fun showToast(s: String) { ui.post { toast(s) } }
+
     // ---------- floating panel ----------
     @SuppressLint("ClickableViewAccessibility")
     private fun showPanel() {
@@ -181,7 +183,12 @@ class BotAccessibilityService : AccessibilityService() {
         buttons["tap"] = chip("") { Hub.dragMode = !Hub.dragMode; Hub.save(this); refreshPanel() }.also { row3.addView(it) }
         chip("New game") { Hub.bot.newGame() }.also { row3.addView(it) }
         chip("☰") { openApp() }.also { row3.addView(it) }
-        b.addView(row1); b.addView(row2); b.addView(row3)
+        val row4 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        chip("📷 Snapshot") {
+            if (!Hub.captureActive) { toast("Start screen capture first"); openApp() }
+            else { Hub.snapshotAt = SystemClock.elapsedRealtime() + 300; toast("Saving what the bot sees…") }
+        }.also { row4.addView(it) }
+        b.addView(row1); b.addView(row2); b.addView(row3); b.addView(row4)
         root.addView(b)
         body = b
 
