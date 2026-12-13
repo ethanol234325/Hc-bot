@@ -62,7 +62,7 @@ class Vision(private val cfg: BotConfig, private val net: Net) {
         val panel = cfg.panelMask
         fun inPanel(p: Net.Peak) = panel != null && p.x >= panel[0] && p.x <= panel[2] && p.y >= panel[1] && p.y <= panel[3]
         val balls = net.peaks(o, 0, 0.45, 3).filterNot { inPanel(it) }
-        val cars = net.peaks(o, 1, 0.35, 3).filterNot { inPanel(it) }
+        val cars = net.peaks(o, 1, 0.3, 4).filterNot { inPanel(it) }
 
         // ---- team colour of each car ----
         val teamed = cars.map { Pair(it, teamOf(px, w, h, it.x, it.y)) }
@@ -81,15 +81,26 @@ class Vision(private val cfg: BotConfig, private val net: Net) {
         val mine = myTeam()
 
         // ---- assign me / opponent ----
-        var meP: Net.Peak? = null; var oppP: Net.Peak? = null
-        if (mine != null) {
-            meP = teamed.filter { it.second == mine }.maxByOrNull { it.first.score }?.first
-            oppP = teamed.filter { it.second != null && it.second != mine }.maxByOrNull { it.first.score }?.first
-        }
-        // Fall back to continuity for cars whose colour we couldn't read
-        val unassigned = teamed.map { it.first }.filter { it !== meP && it !== oppP }
-        if (meP == null) meP = closest(unassigned, meT.predict(t), 0.12)
-        if (oppP == null) oppP = closest(unassigned.filter { it !== meP }, oppT.predict(t), 0.12)
+        // Team colour is the strongest clue once known: we can never be a car painted in the enemy colour.
+        fun colourOf(p: Net.Peak) = teamed.firstOrNull { it.first === p }?.second
+        val carList = teamed.map { it.first }
+        val mePred = meT.predict(t); val oppPred = oppT.predict(t)
+        fun nearest(list: List<Net.Peak>, pred: Pair<Double, Double>?) =
+            if (pred == null) list.maxByOrNull { it.score }
+            else list.minByOrNull { hypot(it.x - pred.first, it.y - pred.second) - it.score * 0.05 }
+        val notEnemy = carList.filter { mine == null || colourOf(it) != (if (mine == "blue") "orange" else "blue") }
+        // 1) car with our green marker right above it (and not enemy-coloured)
+        var meP: Net.Peak? = notEnemy.firstOrNull { c -> markers.any { m -> abs(m[0] - c.x) < 0.04 && c.y - m[1] in 0.02..0.16 } }
+        // 2) a car in our colour
+        if (meP == null && mine != null) meP = nearest(notEnemy.filter { colourOf(it) == mine }, mePred)
+        // 3) an unreadable car right where we just were
+        if (meP == null) meP = closest(notEnemy.filter { colourOf(it) == null || mine == null }, mePred, 0.06)
+
+        val others = carList.filter { it !== meP }
+        var oppP: Net.Peak? = null
+        if (mine != null) oppP = nearest(others.filter { colourOf(it) != null && colourOf(it) != mine }, oppPred)
+        if (oppP == null) oppP = closest(others.filter { colourOf(it) == null || mine == null }, oppPred, 0.08)
+        if (oppP == null && mine == null) oppP = others.filter { it.score > 0.6 }.maxByOrNull { it.score }
 
         // ---- ball: best score, but stick with the tracked ball if a rival is only slightly better ----
         var ballP = balls.firstOrNull()

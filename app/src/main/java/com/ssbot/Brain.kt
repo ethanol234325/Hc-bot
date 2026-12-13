@@ -85,12 +85,9 @@ class Brain(private val cfg: BotConfig) {
         val mx = s.me.x * asp; val my = s.me.y
         val p = (PROFILES[s.mapName] ?: PROFILES["short"]!!).withAggro(cfg.aggro)
 
-        // attack direction
-        val a = when (s.myTeam) {
-            "blue" -> 1.0
-            "orange" -> -1.0
-            else -> guessedA ?: 1.0
-        }
+        // attack direction: learned at each kickoff from which side we spawn on (we attack toward the ball);
+        // team colour is only a fallback before the first kickoff.
+        val a = guessedA ?: when (s.myTeam) { "blue" -> 1.0; "orange" -> -1.0; else -> 1.0 }
 
         val floor = s.floorY
         val ballH = floor - by              // ball height above a grounded car's centre
@@ -103,7 +100,7 @@ class Brain(private val cfg: BotConfig) {
             if (stillSince == null) stillSince = t
         } else if (ballSpeed > 0.15) stillSince = null
         val kickoff = stillSince != null && t - stillSince!! > 0.2
-        if (kickoff && s.myTeam == null) guessedA = if (mx < bx) 1.0 else -1.0
+        if (kickoff && abs(bx - mx) > 0.2) guessedA = if (mx < bx) 1.0 else -1.0
         if (kickoff) {
             mode = "kickoff"
             val dir = sign(bx - mx)
@@ -160,7 +157,7 @@ class Brain(private val cfg: BotConfig) {
             return flip(t, if (abs(tdx) < 0.01) a else sign(tdx), 0.15)
         }
         mode = "attack"
-        val dir = if (abs(tdx) < 0.015) a else sign(tdx)
+        val dir = if (abs(tdx) < 0.03) a else sign(tdx)
         return ctl(dir, 0.0, b = abs(tdx) > p.boostDist)
     }
 
