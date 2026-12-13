@@ -46,6 +46,7 @@ class Brain(private val cfg: BotConfig) {
     private var lastJump = -9.0
     private var stillSince: Double? = null
     private var guessedA: Double? = null
+    private var aerialUntil = -9.0
 
     private fun canJump(t: Double) = t - lastJump > 0.9
 
@@ -63,11 +64,22 @@ class Brain(private val cfg: BotConfig) {
         return macro[0].c
     }
 
-    private fun aerial(t: Double, dx: Double, dy: Double): Controls {
+    private fun aerial(t: Double, dx: Double, dy: Double, dist: Double): Controls {
+        lastJump = t
+        aerialUntil = t + (0.35 + dist * 1.5).coerceAtMost(0.9)   // boost toward the ball for a limited time only
+        macro = arrayListOf(
+            Step(t + 0.15, ctl(dx * 0.5, 1.0, true)),
+            Step(t + 0.20, ctl(dx, dy, false, true)),
+        )
+        return macro[0].c
+    }
+
+    /** Plain jump (held = higher), stick toward the ball. */
+    private fun jumpShot(t: Double, dir: Double): Controls {
         lastJump = t
         macro = arrayListOf(
-            Step(t + 0.10, ctl(0.0, 1.0, true)),
-            Step(t + 0.18, ctl(dx, dy, false, true)),
+            Step(t + 0.20, ctl(dir, 0.3, true)),
+            Step(t + 0.45, ctl(dir, 0.0)),
         )
         return macro[0].c
     }
@@ -118,7 +130,7 @@ class Brain(private val cfg: BotConfig) {
         // ---- 1) wrong side of the ball -> get back goal-side ----
         if (ahead < -p.goalSide && dist > 0.12) {
             mode = "retreat"
-            if (meAir) return ctl(-a * 0.7, -0.7)
+            if (meAir) return ctl(-a, 0.0)
             return ctl(-a, 0.0, b = ahead < -0.35)
         }
 
@@ -136,28 +148,38 @@ class Brain(private val cfg: BotConfig) {
         }
 
         // ---- 3) attack / clear ----
-        mode = if ((bx - mx) * a > 0 && ballH > 0.1) "attack" else "attack"
         val cx = px - a * 0.05          // hit it from behind, toward their goal
         val cy = py
         val tdx = cx - mx
         val tdy = my - cy               // + = target is above us
         val targetH = floor - cy
+        val n = hypot(tdx, tdy).coerceAtLeast(1e-6)
 
-        if (targetH > p.aerialHeight && abs(tdx) < p.aerialReach && !meAir && canJump(t)) {
-            mode = "aerial"
-            val n = hypot(tdx, tdy).coerceAtLeast(1e-6)
-            return aerial(t, tdx / n, tdy / n)
-        }
         if (meAir) {
-            mode = "air"
-            val n = hypot(tdx, tdy).coerceAtLeast(1e-6)
-            return ctl(tdx / n, tdy / n, b = dist > 0.12)
+            if (t < aerialUntil) {      // committed aerial: point at the ball and boost
+                mode = "aerial"
+                return ctl(tdx / n, tdy / n, b = true)
+            }
+            // otherwise: don't spin, just face the way we want to go and land
+            mode = "landing"
+            return ctl(if (abs(tdx) < 0.03) a else sign(tdx), 0.0)
         }
-        if (dist < p.flipDist && ballH < 0.12 && canJump(t)) {
+        // high ball within reach -> aerial
+        if (targetH > p.aerialHeight && targetH < 0.65 && abs(tdx) < p.aerialReach && canJump(t) && s.ball.vy > -0.6) {
+            mode = "aerial"
+            return aerial(t, tdx / n, tdy / n, n)
+        }
+        // medium ball right above/next to us -> jump into it
+        if (targetH in 0.08..p.aerialHeight && abs(tdx) < 0.12 && canJump(t)) {
+            mode = "jump"
+            return jumpShot(t, if (abs(tdx) < 0.01) a else sign(tdx))
+        }
+        // low ball close -> flip into it
+        if (dist < p.flipDist && ballH < 0.08 && canJump(t)) {
             mode = "flip"
             return flip(t, if (abs(tdx) < 0.01) a else sign(tdx), 0.15)
         }
-        mode = "attack"
+        mode = if ((bx - mx) * a > 0) "attack" else "clear"
         val dir = if (abs(tdx) < 0.03) a else sign(tdx)
         return ctl(dir, 0.0, b = abs(tdx) > p.boostDist)
     }

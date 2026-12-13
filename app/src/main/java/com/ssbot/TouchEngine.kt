@@ -55,14 +55,13 @@ class TouchEngine(private val svc: AccessibilityService) {
         val (sw, sh) = BotHub.service?.screenSize() ?: return null
         return when (i) {
             0 -> {
-                if (kotlin.math.abs(c.stickX) < 0.05f && kotlin.math.abs(c.stickY) < 0.05f) null
+                // The stick finger NEVER lifts while the bot is active: lifting and touching again quickly is a
+                // double-tap, which Sideswipe treats as an air roll. Neutral = resting in the middle.
+                val cx = cfg.stick.x * sw; val cy = cfg.stick.y * sh
+                if (fresh) floatArrayOf(cx, cy)
                 else {
-                    val cx = cfg.stick.x * sw; val cy = cfg.stick.y * sh
-                    if (fresh) floatArrayOf(cx, cy)   // touch the centre first so the stick anchors there
-                    else {
-                        val r = cfg.stickRadius * sw
-                        floatArrayOf(cx + c.stickX * r, cy - c.stickY * r)
-                    }
+                    val r = cfg.stickRadius * sw
+                    floatArrayOf(cx + c.stickX * r, cy - c.stickY * r)
                 }
             }
             1 -> if (c.jump) floatArrayOf(cfg.jump.x * sw, cfg.jump.y * sh) else null
