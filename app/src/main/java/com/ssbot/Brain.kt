@@ -47,6 +47,8 @@ class Brain(private val cfg: BotConfig) {
     private var stillSince: Double? = null
     private var guessedA: Double? = null
     private var aerialUntil = -9.0
+    private var lastTick = 0.0
+    private var frameDt = 0.07       // smoothed time between frames (reaction delay estimate)
 
     private fun canJump(t: Double) = t - lastJump > 0.9
 
@@ -86,6 +88,8 @@ class Brain(private val cfg: BotConfig) {
 
     fun tick(s: GameState): Controls {
         val t = s.t
+        if (lastTick > 0 && t > lastTick) frameDt = 0.9 * frameDt + 0.1 * (t - lastTick).coerceIn(0.01, 0.3)
+        lastTick = t
         while (macro.isNotEmpty() && t >= macro[0].until) macro.removeAt(0)
         if (macro.isNotEmpty()) return macro[0].c
 
@@ -117,7 +121,17 @@ class Brain(private val cfg: BotConfig) {
         if (kickoff) {
             mode = "kickoff"
             val dir = sign(bx - mx)
-            if (dist < p.kickoffFlip && canJump(t)) { stillSince = null; return flip(t, dir, 0.1) }
+            val distX = abs(bx - mx)
+            // Closing speed between us and the ball (camera panning cancels out).
+            val closing = -(bvx - s.me.vx * asp) * dir
+            val ttc = (distX - 0.06) / max(closing, 0.25)
+            // Human kickoffs in the recording: flip ~0.13-0.26 s before contact, at ~0.09 screen heights.
+            // Start our flip a reaction-delay earlier so it lands at the same moment.
+            val latency = 0.10 + frameDt
+            if (canJump(t) && distX < 0.3 && (ttc < 0.16 + latency || distX < 0.08)) {
+                stillSince = null
+                return flip(t, dir, 0.0)
+            }
             return ctl(dir, 0.0, b = true)
         }
 
